@@ -39,6 +39,8 @@ sealed class AppSettings
     /// <summary>The own-responsibility notice was accepted (asked once at first start).</summary>
     public bool DisclaimerAccepted { get; set; }
     public bool CheckUpdates { get; set; } = true;
+    /// <summary>Audio queued ahead of playback, in ms; more survives CPU hiccups (crackle), less reacts faster. Read at start.</summary>
+    public int AudioBufferMs { get; set; } = 50;
     /// <summary>Dark window; null follows the Windows setting.</summary>
     public bool? DarkMode { get; set; }
 

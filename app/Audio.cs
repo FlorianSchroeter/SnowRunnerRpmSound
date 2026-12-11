@@ -85,11 +85,12 @@ sealed class Mixer
     }
 }
 
-/// <summary>Plays a render callback through the Windows wave mapper (default device), 16-bit stereo, ~50 ms latency.</summary>
+/// <summary>Plays a render callback through the Windows wave mapper (default device), 16-bit stereo, in 10 ms buffers.</summary>
 sealed unsafe class WaveOut : IDisposable
 {
     public const int Rate = 44100;
-    const int Frames = 441, Count = 5;   // 10 ms per buffer
+    const int Frames = 441;   // 10 ms per buffer
+    readonly int Count;
     const int WhdrDone = 1;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -113,9 +114,10 @@ sealed unsafe class WaveOut : IDisposable
     nint h;
     volatile bool stop;
 
-    public WaveOut(Action<float[], int> render)
+    public WaveOut(Action<float[], int> render, int bufferMs)
     {
         this.render = render;
+        Count = Math.Clamp(bufferMs / 10, 3, 30);
         var fmt = new WaveFormatEx { Tag = 1, Channels = 2, SamplesPerSec = Rate, AvgBytesPerSec = Rate * 4, BlockAlign = 4, BitsPerSample = 16 };
         int err = waveOutOpen(out h, -1, ref fmt, ready.SafeWaitHandle.DangerousGetHandle(), 0, 0x50000 /* CALLBACK_EVENT */);
         if (err != 0) throw new InvalidOperationException($"waveOutOpen failed ({err})");

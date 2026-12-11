@@ -270,8 +270,19 @@ sealed class MainForm : Form
             ToolTipText = "Looks for a newer version on GitHub at start and once a day. Only notifies; nothing is installed without you. GitHub sees your IP address." };
         checkUpdates.Click += (_, _) => { s.CheckUpdates = checkUpdates.Checked = !checkUpdates.Checked; store.SaveSettings(); if (s.CheckUpdates) _ = updates.CheckAsync(); };
         var exit = new ToolStripMenuItem("Exit", null, (_, _) => ExitRequested?.Invoke()) { ToolTipText = "Quits the app. Closing the window only hides it in the tray." };
+        var buffer = new ToolStripMenuItem("Audio buffer (applies after restart)") { ToolTipText = "More buffer helps against crackling on busy PCs; less reacts faster. Takes effect after restarting the app." };
+        foreach (int ms in (int[])[50, 100, 150, 200])
+        {
+            var it = new ToolStripMenuItem(ms == 50 ? "50 ms (default)" : $"{ms} ms") { Checked = s.AudioBufferMs == ms };
+            it.Click += (_, _) =>
+            {
+                s.AudioBufferMs = ms; store.SaveSettings();
+                foreach (ToolStripMenuItem o in buffer.DropDownItems) o.Checked = o == it;
+            };
+            buffer.DropDownItems.Add(it);
+        }
         var app = new ToolStripMenuItem("App");
-        app.DropDownItems.AddRange([autostart, dark, checkUpdates, new ToolStripSeparator(), exit]);
+        app.DropDownItems.AddRange([autostart, dark, checkUpdates, buffer, new ToolStripSeparator(), exit]);
 
         var help = new ToolStripMenuItem("Help");
         help.DropDownItems.AddRange([

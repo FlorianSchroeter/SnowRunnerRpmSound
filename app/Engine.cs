@@ -45,7 +45,7 @@ sealed class EngineController : IDisposable
         reader = new GameReader(pointerDir);
         version = new GameVersion(pointerDir);
         mixer = new Mixer();
-        Audio = new WaveOut(mixer.Render);
+        Audio = new WaveOut(mixer.Render, store.Settings.AudioBufferMs);
         thread = new Thread(Loop) { IsBackground = true, Name = "game" };
         thread.Start();
     }
