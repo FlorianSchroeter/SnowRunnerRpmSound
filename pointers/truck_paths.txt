@@ -1,0 +1,19 @@
+# Truck name of the active truck (2 switch(es) confirmed). Best first. Each path points to a string.
+# ascii: khan_39_marshall_suspension_default
+SnowRunner.exe+02A93BE8: 20,D30,0
+# ascii: khan_39_marshall_suspension_default
+SnowRunner.exe+02A93BE8: 20,D70,0
+# ascii: khan_39_marshall_threshold_1
+SnowRunner.exe+02A93BF8: 90,20,0
+# ascii: sticker_inside_1x1_01_khan_39_marshall
+SnowRunner.exe+02A93BF8: 90,60,0
+# ascii: sticker_capote_1x1_khan_39_marshall
+SnowRunner.exe+02A93BF8: 90,80,0
+# ascii: khan_39_marshall_suspension_crawler
+SnowRunner.exe+02A93BE8: 20,A68,20,0
+# ascii: khan_39_marshall_suspension_default
+SnowRunner.exe+02A93BE8: 20,A68,78,10
+# ascii: sticker_inside_1x1_01_khan_39_marshall
+SnowRunner.exe+02A93BE8: 20,1E8,10,588,0
+# ascii: trucks_khan_39_marshall_stuff_sticker_inside_1x1_01_khan_39_marshall
+SnowRunner.exe+02A93BE8: 20,1E8,10,60,10,0

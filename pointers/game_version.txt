@@ -1,0 +1,3 @@
+# SnowRunner.exe the pointer paths were found and tested on. A different exe triggers the "untested / unsupported version" warning.
+productVersion=1.907887.SNOW_DLC_19
+sha256=D46623B23808D19A40F7EBEEC15332D11F97317637EC4D4E072A501BC78A77C8

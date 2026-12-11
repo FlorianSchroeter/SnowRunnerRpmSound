@@ -1,0 +1,2 @@
+# Outside camera zoom (float directly in static memory): 1.2868 fully in, 1.3581 fully out. Survived restart and truck switch.
+SnowRunner.exe+02A9898C:

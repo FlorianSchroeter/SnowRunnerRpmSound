@@ -1,0 +1,2 @@
+# Engine load of the active truck (float, 0 idle, high while accelerating, low at the speed cap, positive in reverse). From the throttle search.
+SnowRunner.exe+02A93BE8: 20,68,B4

@@ -1,0 +1,3 @@
+# Engine state timer of the active truck (seconds). Resets to 0 on start press (counts down while cranking, ~0.8 s),
+# resets to 0 when running (counts up), resets to 0 on stop press (counts down). Survived one restart; truck switch untested.
+SnowRunner.exe+02A93BF8: 8,734

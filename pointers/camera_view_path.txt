@@ -1,0 +1,2 @@
+# Camera view matrix (static): rows at +0, +0x10, +0x20 (camera axes = columns; right = column 0), translation at +0x30. World position = -(R t).
+SnowRunner.exe+02A9894C:

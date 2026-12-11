@@ -1,0 +1,2 @@
+# Camera mode (int, value directly in static memory): 6 = cab view, 8 = outside view. Survived restart and truck switch.
+SnowRunner.exe+02A986A0:

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SnowRunnerRpmSound</AssemblyName>
+    <RootNamespace>SnowRunnerRpmSound</RootNamespace>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <!-- Runs on a newer .NET if 10 isn't installed (framework-dependent package for testers). -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\pointers\rpm_path.txt;..\pointers\timer_path.txt;..\pointers\load_path.txt;..\pointers\truck_paths.txt;..\pointers\camera_path.txt;..\pointers\zoom_path.txt;..\pointers\truck_frame_path.txt;..\pointers\camera_view_path.txt;..\pointers\game_version.txt"
+          LinkBase="pointers" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="truckdefaults\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

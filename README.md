@@ -1,0 +1,47 @@
+# SnowRunner RPM Sound
+
+Replaces SnowRunner's engine sound with one that follows the RPM needle. A small Windows tray app next to the game: it reads the game's memory (read-only) and plays the truck's own engine loops by RPM, with optional 3D effects outside the cab.
+
+> **Disclaimer.** Unofficial fan project, not affiliated with or endorsed by Saber Interactive or Focus Entertainment. SnowRunner's end user licence agreement (Focus Entertainment, Article 3) prohibits third-party software that interacts with the game, and modifying the game, without Focus Entertainment's prior written consent. Using this tool may breach the licence agreement, and Focus Entertainment may terminate your licence. You use it entirely at your own responsibility and risk; it is provided "as is", without warranty of any kind.
+
+## Features
+
+- Engine sound driven by the real RPM, load and throttle; start/stop sounds replaced too.
+- Cab and outside sounds, following the camera.
+- Outside the cab: panning, front/back distance and zoom, from the engine's real position.
+- Per-truck profiles with automatic calibration; tested settings shipped for some trucks.
+- Repairs for engine loops with audible pitch drops (pitch flattened, drop cut out).
+- Follows the game's volume settings, pause menu and focus.
+- Test bench: play any truck's loops from sliders, without the game.
+- Undo anytime: "Restore original game sounds", or let Steam verify the game files.
+
+## Requirements
+
+- Windows, SnowRunner from Steam. Epic and Game Pass versions very likely don't work.
+- .NET 10 Desktop Runtime (x64) or newer.
+- The memory paths fit one SnowRunner version (see `pointers/game_version.txt`). After a game update the app may need an update too; it says so.
+
+## Usage
+
+1. Start `SnowRunnerRpmSound.exe`.
+2. With SnowRunner closed, press **Apply changes**: mutes the game's own engine sounds in `initial.pak` (a backup is kept).
+3. Play. Closing the window keeps the app in the tray.
+
+Per truck, once: idle 3 s, then full throttle standing still 2 s (calibrates the RPM range); outside view, circle the parked truck once with the camera (learns the engine position).
+
+Settings, profiles and the `initial.pak` backup live in `%LOCALAPPDATA%\SnowRunnerRpmSound`.
+
+## No game data in this repository
+
+The app reads all sounds from your own game installation. This repository contains only code, memory paths and numbers (settings, repair recipes), no game files or audio.
+
+## Credits
+
+Developed with help from Claude (Anthropic).
+
+## Build
+
+- `dotnet build -c Release app`: the app with `pointers/` and `app/truckdefaults/` next to the exe.
+- `publish.cmd`: framework-dependent release zip in `dist/`.
+
+`app/` is the app; `pointers/` holds the memory paths it ships with and `game_version.txt` (the SnowRunner exe they were found on).
