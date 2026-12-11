@@ -17,9 +17,11 @@ sealed class UpdatesForm : Form
 
     readonly UpdateChecker checker;
     readonly Action exitApp;
-    readonly Label state = new() { AutoSize = true, MaximumSize = new Size(560, 0), Font = new Font("Segoe UI", 10.5f, FontStyle.Bold) };
-    readonly Label detail = new() { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = SystemColors.GrayText };
-    readonly TextBox notes = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Size = new Size(560, 220) };
+    const int W = 560;
+    readonly Label state = new() { AutoSize = true, MaximumSize = new Size(W, 0), Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 6) };
+    readonly Label detail = new() { AutoSize = true, MaximumSize = new Size(W, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 12) };
+    readonly TextBox notes = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.None, BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
+    readonly Panel notesBox = new() { Width = W, Padding = new Padding(10, 8, 4, 8), BorderStyle = BorderStyle.FixedSingle, BackColor = SystemColors.Window, Margin = new Padding(0) };   // gives the notes some room to breathe
     readonly Button update = new() { Text = "Update now", AutoSize = true };
     readonly Button page = new() { Text = "Release page", AutoSize = true };
     readonly Button check = new() { Text = "Check now", AutoSize = true };
@@ -37,17 +39,18 @@ sealed class UpdatesForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        Padding = new Padding(12);
-        var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true };
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };   // a Form's own Padding doesn't apply to undocked controls
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
         buttons.Controls.AddRange([update, page, check, progress]);
-        stack.Controls.AddRange([state, detail, notes, buttons]);
+        notesBox.Controls.Add(notes);
+        stack.Controls.AddRange([state, detail, notesBox, buttons]);
         Controls.Add(stack);
         update.Click += (_, _) => Install();
         page.Click += (_, _) => Process.Start(new ProcessStartInfo(checker.Latest?.PageUrl ?? UpdateChecker.ReleasesPage) { UseShellExecute = true });
         check.Click += async (_, _) => { check.Enabled = false; progress.Text = "Checking…"; await checker.CheckAsync(); progress.Text = ""; check.Enabled = true; };
         checker.Changed += Refresh;
         Refresh();
+        Shown += (_, _) => { ActiveControl = update.Visible ? update : check; notes.SelectionLength = 0; };   // no preselected notes text
     }
 
     new void Refresh()
@@ -60,6 +63,10 @@ sealed class UpdatesForm : Form
             state.Text = $"Version {u.Version} is available.";
             detail.Text = $"{installed} · {last}\nUpdating keeps your settings and truck profiles. The app restarts afterwards.";
             notes.Text = string.IsNullOrWhiteSpace(u.Notes) ? "(no release notes)" : u.Notes.ReplaceLineEndings("\r\n");
+            int lines = notes.Text.Split("\r\n").Sum(l => Math.Max(1, (int)Math.Ceiling(TextRenderer.MeasureText(l, notes.Font).Width / (W - 40.0))));
+            int textH = lines * notes.Font.Height;   // the text box's own line height; MeasureText with WordBreak came out too short
+            notesBox.Height = Math.Clamp(textH + notesBox.Padding.Vertical + 4, 50, 240);   // short notes, short box
+            notes.ScrollBars = textH + notesBox.Padding.Vertical + 4 > 240 ? ScrollBars.Vertical : ScrollBars.None;
         }
         else
         {
@@ -67,7 +74,7 @@ sealed class UpdatesForm : Form
             detail.Text = checker.LastError is { } err ? $"{installed} · {last}\n{err}" : $"{installed} · {last}";
             notes.Text = "";
         }
-        notes.Visible = u is not null;
+        notesBox.Visible = u is not null;
         var blocker = u is null ? null : UpdateInstaller.Blocker(u);
         update.Visible = u is not null;
         update.Enabled = u is not null && blocker is null && !busy;

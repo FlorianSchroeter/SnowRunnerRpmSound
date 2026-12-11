@@ -300,6 +300,7 @@ sealed class MainForm : Form
         updateButton.Click += (_, _) => ShowUpdates();
         menu.Items.Add(updateButton);   // left of the mode switch, only while an update is available
         updates.Changed += OnUpdatesChanged;
+        muteStatus.SizeChanged += (_, _) => { if (IsHandleCreated) ApplyMode(); };   // its text can change from one to two lines after start
         OnUpdatesChanged();
     }
 
