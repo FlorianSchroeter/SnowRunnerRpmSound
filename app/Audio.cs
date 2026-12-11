@@ -105,6 +105,8 @@ sealed unsafe class WaveOut : IDisposable
     [DllImport("winmm.dll")] static extern int waveOutWrite(nint h, WaveHdr* hdr, int size);
     [DllImport("winmm.dll")] static extern int waveOutReset(nint h);
     [DllImport("winmm.dll")] static extern int waveOutClose(nint h);
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern nint AvSetMmThreadCharacteristicsW(string task, ref uint index);
+    [DllImport("avrt.dll")] static extern bool AvRevertMmThreadCharacteristics(nint h);
 
     readonly Action<float[], int> render;
     readonly AutoResetEvent ready = new(false);
@@ -134,6 +136,14 @@ sealed unsafe class WaveOut : IDisposable
     }
 
     void Loop()
+    {
+        uint index = 0;
+        nint mmcss = AvSetMmThreadCharacteristicsW("Pro Audio", ref index);   // Windows multimedia scheduler: precedence over normal threads, also the game's
+        try { Run(); }
+        finally { if (mmcss != 0) AvRevertMmThreadCharacteristics(mmcss); }
+    }
+
+    void Run()
     {
         while (!stop)
         {
