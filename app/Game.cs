@@ -213,26 +213,23 @@ sealed class GameVersion(string pointerDir)
             : null;
     }
 
-    (string path, long size, DateTime time, bool tested, string version)? last;
+    (string path, long size, DateTime time, bool tested, string version, string hash)? last;
 
-    /// <summary>Whether the exe is the tested one, and its product version (e.g. "1.907887.SNOW_DLC_19"). Hashes once per exe file.</summary>
-    public (bool tested, string version) Check(string exePath)
+    /// <summary>Whether the exe is the tested one, its product version (e.g. "1.907887.SNOW_DLC_19") and SHA-256 (hex). Hashes once per exe file.</summary>
+    public (bool tested, string version, string hash) Check(string exePath)
     {
         var fi = new FileInfo(exePath);
-        if (last is { } l && l.path == exePath && l.size == fi.Length && l.time == fi.LastWriteTimeUtc) return (l.tested, l.version);
+        if (last is { } l && l.path == exePath && l.size == fi.Length && l.time == fi.LastWriteTimeUtc) return (l.tested, l.version, l.hash);
         string version = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath).ProductVersion ?? "unknown";
         var file = Path.Combine(pointerDir, "game_version.txt");
         string? expected = File.Exists(file)
             ? File.ReadAllLines(file).Select(x => x.Trim()).FirstOrDefault(x => x.StartsWith("sha256=", StringComparison.OrdinalIgnoreCase))?[7..]
             : null;
-        bool tested = expected is null;   // no fingerprint shipped: don't warn
-        if (expected is not null)
-        {
-            using var f = File.OpenRead(exePath);
-            tested = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f)).Equals(expected, StringComparison.OrdinalIgnoreCase);
-        }
-        last = (exePath, fi.Length, fi.LastWriteTimeUtc, tested, version);
-        return (tested, version);
+        string hash;
+        using (var f = File.OpenRead(exePath)) hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f));
+        bool tested = expected is null || hash.Equals(expected, StringComparison.OrdinalIgnoreCase);   // no fingerprint shipped: don't warn
+        last = (exePath, fi.Length, fi.LastWriteTimeUtc, tested, version, hash);
+        return (tested, version, hash);
     }
 }
 

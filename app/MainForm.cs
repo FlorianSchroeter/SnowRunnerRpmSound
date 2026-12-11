@@ -7,6 +7,9 @@ sealed class MainForm : Form
     readonly EngineController engine;
     readonly Store store;
     readonly MutePatcher patcher;
+    readonly UpdateChecker updates;
+    readonly ToolStripButton updateButton = new("Update available") { Alignment = ToolStripItemAlignment.Right, Visible = false,
+        ForeColor = Color.FromArgb(214, 96, 0), Font = new Font("Segoe UI", 9f, FontStyle.Bold), ToolTipText = "A newer version is available. Click for details; nothing is installed until you choose to." };
     readonly FlowLayoutPanel root, left, right;
     readonly GroupBox live;
     readonly Label shortStatus = new() { AutoSize = true, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), Padding = new Padding(0, 0, 0, 6), MaximumSize = new Size(W, 0) };
@@ -51,9 +54,10 @@ sealed class MainForm : Form
     /// <summary>Whether the test bench mode is on (kept when the window is rebuilt for dark mode).</summary>
     public bool InBench => mode == Mode.Bench;
 
-    public MainForm(EngineController engine, Store store, MutePatcher patcher, bool startInBench = false)
+    public MainForm(EngineController engine, Store store, MutePatcher patcher, UpdateChecker updates, bool startInBench = false)
     {
         this.engine = engine;
+        this.updates = updates;
         this.store = store;
         this.patcher = patcher;
         Text = "SnowRunner RPM Sound";
@@ -262,13 +266,16 @@ sealed class MainForm : Form
             ToolTipText = "Dark or light window. Follows the Windows setting until you change it here." };
 #pragma warning restore WFO5001
         dark.Click += (_, _) => { s.DarkMode = !dark.Checked; store.SaveSettings(); ThemeToggled?.Invoke(); };
+        var checkUpdates = new ToolStripMenuItem("Check for updates") { Checked = s.CheckUpdates,
+            ToolTipText = "Looks for a newer version on GitHub at start and once a day. Only notifies; nothing is installed without you. GitHub sees your IP address." };
+        checkUpdates.Click += (_, _) => { s.CheckUpdates = checkUpdates.Checked = !checkUpdates.Checked; store.SaveSettings(); if (s.CheckUpdates) _ = updates.CheckAsync(); };
         var exit = new ToolStripMenuItem("Exit", null, (_, _) => ExitRequested?.Invoke()) { ToolTipText = "Quits the app. Closing the window only hides it in the tray." };
         var app = new ToolStripMenuItem("App");
-        app.DropDownItems.AddRange([autostart, dark, new ToolStripSeparator(), exit]);
+        app.DropDownItems.AddRange([autostart, dark, checkUpdates, new ToolStripSeparator(), exit]);
 
         var help = new ToolStripMenuItem("Help");
         help.DropDownItems.AddRange([
-            new ToolStripMenuItem("Updates…") { Enabled = false, ToolTipText = "Coming later." },
+            new ToolStripMenuItem("Updates…", null, (_, _) => ShowUpdates()),
             new ToolStripSeparator(),
             new ToolStripMenuItem("Disclaimer", null, (_, _) => Disclaimer.Show(this)),
             new ToolStripMenuItem("About", null, (_, _) => About.Show(this)),
@@ -290,6 +297,20 @@ sealed class MainForm : Form
             menu.Items.Add(b);
         }
         menu.Items.Add(new ToolStripLabel("Mode:") { Alignment = ToolStripItemAlignment.Right });
+        updateButton.Click += (_, _) => ShowUpdates();
+        menu.Items.Add(updateButton);   // left of the mode switch, only while an update is available
+        updates.Changed += OnUpdatesChanged;
+        OnUpdatesChanged();
+    }
+
+    /// <summary>Opens Help → Updates… (also used by the tray).</summary>
+    public void ShowUpdates() => UpdatesForm.ShowFor(Visible ? this : null, updates, () => ExitRequested?.Invoke());
+
+    void OnUpdatesChanged()
+    {
+        updateButton.Visible = updates.Latest is not null;
+        if (updates.Latest is { } u) updateButton.Text = $"Update {u.Version} available";
+        if (IsHandleCreated) ApplyMode();   // the menu may need more width
     }
 
     void SetMode(Mode m)
@@ -654,6 +675,7 @@ sealed class MainForm : Form
         if (disposing)
         {
             engine.TruckChanged -= onTruckChanged;   // the window can be rebuilt (dark mode), the engine lives on
+            updates.Changed -= OnUpdatesChanged;
             timer.Dispose();
             tips.Dispose();
         }

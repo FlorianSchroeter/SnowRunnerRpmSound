@@ -35,7 +35,7 @@ sealed class EngineController : IDisposable
     readonly GameVersion version;
     string? exeChecked;
     bool exeTested = true, signalSeen;
-    string exeVersion = "";
+    string exeVersion = "", exeHash = "";
     long noSignalFocused;   // ms without a truck signal while the game window had focus (current game session)
 
     public EngineController(Store store, string pointerDir, Func<string?> originalPak)
@@ -60,6 +60,9 @@ sealed class EngineController : IDisposable
     public enum Support { Unknown, Tested, Untested, Unsupported }
     public Support GameSupport { get; private set; }
     public string GameVersionText => exeVersion;
+
+    /// <summary>SHA-256 of the running SnowRunner.exe (hex), empty until the game was seen. The update check compares it with a release's tested exe.</summary>
+    public string GameExeHash => exeHash;
 
     /// <summary>Snapshots for the UI: one line for everyone, the details for expert mode.</summary>
     public string ShortStatus { get; private set; } = "Starting…";
@@ -239,7 +242,7 @@ sealed class EngineController : IDisposable
         if (reader.ExePath is { } exe && exe != exeChecked)
         {
             exeChecked = exe;
-            try { (exeTested, exeVersion) = version.Check(exe); }
+            try { (exeTested, exeVersion, exeHash) = version.Check(exe); }
             catch (IOException) { exeTested = true; }   // can't read the exe: no warning rather than a false one
         }
         if (m.Ok) { signalSeen = true; noSignalFocused = 0; }

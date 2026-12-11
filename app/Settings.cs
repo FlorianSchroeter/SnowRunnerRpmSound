@@ -38,6 +38,7 @@ sealed class AppSettings
     public bool ShowExpert { get; set; }
     /// <summary>The own-responsibility notice was accepted (asked once at first start).</summary>
     public bool DisclaimerAccepted { get; set; }
+    public bool CheckUpdates { get; set; } = true;
     /// <summary>Dark window; null follows the Windows setting.</summary>
     public bool? DarkMode { get; set; }
 

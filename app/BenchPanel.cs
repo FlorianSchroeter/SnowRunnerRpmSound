@@ -286,7 +286,8 @@ sealed class BenchPanel : UserControl
         }
     }
 
-    static readonly string? ProjectDir = FindProject();
+    /// <summary>The project folder when run from its build output (dev), else null.</summary>
+    internal static readonly string? ProjectDir = FindProject();
 
     /// <summary>Run from the project's build output, or started with --dev: shows the buttons that edit the shipped defaults.</summary>
     static bool Dev => ProjectDir is not null || Environment.GetCommandLineArgs().Contains("--dev");

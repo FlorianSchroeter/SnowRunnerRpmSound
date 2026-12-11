@@ -35,6 +35,7 @@ Undo
 
 Feedback
 - Mode "Expert" -> the "Live details" box shows what the app reads from the game. A screenshot of it helps with any problem.
-- After a SnowRunner update the app may stop recognizing the game until it's adapted.
+- After a SnowRunner update the app may stop recognizing the game until it's adapted. The app tells you when a newer
+  version is available (dot on the tray icon, "Update available" in the menu bar); install it via Help -> Updates.
 
 Data (settings, profiles, backup of initial.pak): %LOCALAPPDATA%\SnowRunnerRpmSound

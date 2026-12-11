@@ -31,6 +31,8 @@ Per truck, once: idle 3 s, then full throttle standing still 2 s (calibrates the
 
 Settings, profiles and the `initial.pak` backup live in `%LOCALAPPDATA%\SnowRunnerRpmSound`.
 
+**Updates:** the app looks for a newer release on GitHub at start and once a day, and only notifies you (tray icon dot, "Update available" in the menu bar). Nothing is installed until you press "Update now" under Help → Updates…; settings and profiles stay. GitHub sees your IP address with each check; turn it off under App → Check for updates.
+
 ## No game data in this repository
 
 The app reads all sounds from your own game installation. This repository contains only code, memory paths and numbers (settings, repair recipes), no game files or audio.
@@ -42,6 +44,6 @@ Developed with help from Claude (Anthropic).
 ## Build
 
 - `dotnet build -c Release app`: the app with `pointers/` and `app/truckdefaults/` next to the exe.
-- `publish.cmd`: framework-dependent release zip in `dist/`.
+- `publish.cmd`: release files in `dist/`: `SnowRunnerRpmSound.zip`, its `.sha256` and `game_version.txt`.
 
 `app/` is the app; `pointers/` holds the memory paths it ships with and `game_version.txt` (the SnowRunner exe they were found on).
