@@ -16,6 +16,7 @@ sealed class UpdateChecker : IDisposable
     public const string ReleasesPage = $"https://github.com/{Repo}/releases";
     static readonly TimeSpan Interval = TimeSpan.FromHours(24);
 
+    public static Version Current { get; } = Version.Parse(Application.ProductVersion.Split('+')[0]);   // before Http: static initializers run in order
     internal static readonly HttpClient Http = CreateClient();
     readonly Store store;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 60_000 };
@@ -23,7 +24,6 @@ sealed class UpdateChecker : IDisposable
     string? supportedHash;   // SHA-256 of the SnowRunner.exe the latest release was tested with, read once per release
     Task? running;
 
-    public static Version Current { get; } = Version.Parse(Application.ProductVersion.Split('+')[0]);
     public UpdateInfo? Latest { get; private set; }
     public DateTime? LastCheck { get; private set; }
     public string? LastError { get; private set; }
