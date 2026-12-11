@@ -15,6 +15,18 @@ Replaces SnowRunner's engine sound with one that follows the RPM needle. A small
 - Test bench: play any truck's loops from sliders, without the game.
 - Undo anytime: "Restore original game sounds", or let Steam verify the game files.
 
+## Screenshots
+
+![Basic mode](docs/basic.png)
+
+<details><summary>Expert mode and test bench</summary>
+
+![Expert mode](docs/expert.png)
+
+![Test bench](docs/bench.png)
+
+</details>
+
 ## Requirements
 
 - Windows, SnowRunner from Steam. Epic and Game Pass versions very likely don't work.
