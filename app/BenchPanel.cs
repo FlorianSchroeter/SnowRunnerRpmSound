@@ -7,16 +7,21 @@ namespace SnowRunnerRpmSound;
 sealed class BenchPanel : UserControl
 {
     const string Title = "Test bench";
-    static readonly string[] LoopRows = ["idle", "idle (cab)", "low", "low (cab)", "high", "high (cab)", "heavy", "heavy (cab)"];
+    static readonly string[] LoopRows = ["idle", "low", "high", "heavy"];   // each shows the cab or outside variant, whichever is selected
 
     readonly EngineController engine;
     readonly EngineController.BenchState bench = new();
     readonly ListBox list = new() { Width = 300, Height = 560, IntegralHeight = false };
     readonly List<(string truck, string? dlc)> trucks = [];
-    readonly TrackBar rpmBar = new() { Minimum = 300, Maximum = 5000, TickFrequency = 250, Width = 420, Value = 650 };
-    readonly TrackBar loadBar = new() { Minimum = 0, Maximum = 100, TickFrequency = 10, Width = 420 };
-    readonly Label rpmText = new() { AutoSize = true }, loadText = new() { AutoSize = true }, status = new() { AutoSize = true };
-    readonly CheckBox sweep = new() { Text = "Sweep idle ↔ max RPM", AutoSize = true };
+    readonly TrackBar rpmBar = new() { Minimum = 300, Maximum = 5000, TickFrequency = 250, Width = 300, Value = 650, AutoSize = false, Height = 36 };
+    readonly TrackBar loadBar = new() { Minimum = 0, Maximum = 100, TickFrequency = 10, Width = 300, AutoSize = false, Height = 36 };
+    readonly Label rpmText = new() { AutoSize = true }, loadText = new() { AutoSize = true, MinimumSize = new Size(80, 0) }, status = new() { AutoSize = true };
+    readonly CheckBox sweep = new() { Text = "Sweep", AutoSize = true };
+    readonly ComboBox matchPair = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+    readonly RadioButton matchTurns = new() { Text = "In turns", AutoSize = true, Checked = true, Margin = new Padding(16, 6, 3, 3) };
+    readonly RadioButton matchBoth = new() { Text = "Together", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
+    readonly NumericUpDown matchBase = new() { Minimum = 100, Maximum = 6000, Increment = 25, Width = 90 };
+    readonly Label matchBaseLabel = new() { AutoSize = true, Text = "Base RPM", Padding = new Padding(0, 6, 8, 0) }, matchNow = new() { AutoSize = true };
     readonly Dictionary<string, (Label name, ProgressBar bar, Label text)> loopRows = [];
     readonly List<(NumericUpDown box, Func<Profile, double> get, Action<Profile, double> set)> fields = [];
     readonly CheckBox useHigh = new() { Text = "Use the \"high\" loop", AutoSize = true };
@@ -72,13 +77,36 @@ sealed class BenchPanel : UserControl
         new ToolTip().SetToolTip(full, "The solo loop plays at full level at every RPM, ignoring the crossfade thresholds and the load. Pitch still follows the RPM.");
         cf.Controls.Add(Row(start, stop, cab, outside, solo, full));
         rpmBar.ValueChanged += (_, _) => { bench.Rpm = rpmBar.Value; rpmText.Text = $"RPM {rpmBar.Value}"; };
-        loadBar.ValueChanged += (_, _) => { bench.Load = loadBar.Value / 100f; loadText.Text = $"Load {loadBar.Value} % (game's engine load)"; };
+        loadBar.ValueChanged += (_, _) => { bench.Load = loadBar.Value / 100f; loadText.Text = $"Load {loadBar.Value} %"; };
         rpmText.Text = "RPM 650";
-        loadText.Text = "Load 0 % (game's engine load)";
+        loadText.Text = "Load 0 %";
         sweep.CheckedChanged += (_, _) => { sweepStart = Environment.TickCount64; rpmBar.Enabled = !sweep.Checked; };
-        foreach (var c in new Control[] { rpmText, rpmBar, sweep, loadText, loadBar }) cf.Controls.Add(c);
+        var sliders = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
+        foreach (var c in new Control[] { rpmText, rpmBar, sweep, loadText, loadBar }) { c.Anchor = AnchorStyles.Left; sliders.Controls.Add(c); }
+        var sliderTip = new ToolTip();
+        sliderTip.SetToolTip(sweep, "Moves the RPM up and down between idle and max RPM by itself.");
+        sliderTip.SetToolTip(loadBar, "The game's engine load, 0 to 100 %: brings in the \"heavy\" loop.");
+        cf.Controls.Add(sliders);
         ctl.Controls.Add(cf);
         right.Controls.Add(ctl);
+
+        // Pitch match: two loops at the RPM where they crossfade; the base RPM is turned until both sound the same.
+        var mg = Group("Pitch match");
+        var mf = Flow();
+        matchPair.Items.AddRange(["Off", "idle ↔ low (sets low base RPM)", "low ↔ high (sets high base RPM)", "low ↔ heavy (sets heavy base RPM)"]);
+        matchPair.SelectedIndex = 0;
+        matchPair.SelectedIndexChanged += (_, _) => UpdateMatch(pairChanged: true);
+        matchTurns.CheckedChanged += (_, _) => bench.MatchTogether = matchBoth.Checked;
+        matchBase.ValueChanged += (_, _) => { if (!filling && MatchField() is { } f) f.Value = Math.Clamp(matchBase.Value, f.Minimum, f.Maximum); };
+        new ToolTip().SetToolTip(matchBoth, "Both loops at once: when the pitch is close, a slow beating or wobble is audible; it disappears when they match.");
+        mf.Controls.Add(Row(matchPair, matchTurns, matchBoth));
+        matchNow.Margin = new Padding(12, 6, 3, 3);
+        mf.Controls.Add(Row(matchBaseLabel, matchBase, matchNow));
+        var matchTip = new ToolTip { AutoPopDelay = 20_000 };
+        foreach (var c in new Control[] { matchPair, matchBaseLabel, matchBase })
+            matchTip.SetToolTip(c, "Pick two loops, then turn the base RPM until both sound the same pitch.\nThey play at the RPM where they crossfade, with the current pitch strength; the engine starts by itself.");
+        mg.Controls.Add(mf);
+        right.Controls.Add(mg);
 
         // Active loops
         var lg = Group("Active loops");
@@ -113,10 +141,11 @@ sealed class BenchPanel : UserControl
         Field(pt, "Max RPM", 500, 6000, 50, 0, p => p.MaxRpm, (p, v) => p.MaxRpm = v);
         Field(pt, "Low → high from RPM", 0, 9000, 50, 0, p => p.HiFrom, (p, v) => p.HiFrom = v);
         Field(pt, "Low → high to RPM", 0, 9000, 50, 0, p => p.HiTo, (p, v) => p.HiTo = v);
-        Field(pt, "Low/heavy base RPM", 100, 6000, 50, 0, p => p.BaseRpm, (p, v) => p.BaseRpm = v);
+        Field(pt, "Low base RPM", 100, 6000, 50, 0, p => p.BaseRpm, (p, v) => p.BaseRpm = v);
         Field(pt, "High base RPM", 100, 6000, 50, 0, p => p.BaseHigh, (p, v) => p.BaseHigh = v);
-        Field(pt, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v);
+        Field(pt, "Heavy base RPM", 100, 6000, 50, 0, p => p.HeavyBase, (p, v) => p.BaseHeavy = v);
         Field(pt, "Heavy volume", 0, 1, 0.05m, 2, p => p.HeavyVol, (p, v) => p.HeavyVol = v);
+        Field(pt, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v);
         Field(pt, "Load gain", 0, 5, 0.1m, 2, p => p.LoadGain, (p, v) => p.LoadGain = v);
         Field(pt, "Crossfade ms", 5, 500, 5, 0, p => p.Smooth, (p, v) => p.Smooth = v);
         useHigh.CheckedChanged += (_, _) =>
@@ -169,7 +198,7 @@ sealed class BenchPanel : UserControl
         int w = groups.Max(g => g.GetPreferredSize(Size.Empty).Width);
         foreach (var g in groups) g.MinimumSize = new Size(w, 0);
         note.MaximumSize = new Size(w, 0);
-        rpmBar.Width = loadBar.Width = w - 2 * 8 - 16;   // sliders use the full group width: finer steps
+        rpmBar.Width = loadBar.Width = w - 2 * 8 - 40 - loadText.MinimumSize.Width - sweep.PreferredSize.Width;   // sliders use the rest of their line: finer steps
         int h = rightColumn.GetPreferredSize(Size.Empty).Height;
         list.Height = Math.Max(300, h - (leftColumn.GetPreferredSize(Size.Empty).Height - list.Height));
     }
@@ -206,11 +235,45 @@ sealed class BenchPanel : UserControl
             if (filling || engine.Truck is null || bench.Truck is null) return;   // before picking a truck, the profile isn't the bench truck's
             set(engine.Profile, (double)box.Value);
             engine.SaveProfile();
+            if (engine.Profile.BaseHeavy is null) { filling = true; fields[6].box.Value = Math.Clamp((decimal)engine.Profile.HeavyBase, 100, 6000); filling = false; }   // heavy base follows low until set
             engine.NotifyProfileChanged();   // keeps the main window's profile view in step
         };
         t.Controls.Add(new Label { Text = label, AutoSize = true, Padding = new Padding(0, 6, 8, 0) });
         t.Controls.Add(box);
         fields.Add((box, get, set));
+    }
+
+    // The sound-settings box the pitch match edits: low/heavy base RPM or high base RPM.
+    NumericUpDown? MatchField() => matchPair.SelectedIndex switch { 1 => fields[4].box, 2 => fields[5].box, 3 => fields[6].box, _ => null };
+
+    void UpdateMatch(bool pairChanged = false)
+    {
+        var p = engine.Profile;
+        int i = matchPair.SelectedIndex;
+        bool on = i > 0 && bench.Truck is not null;
+        matchBase.Enabled = matchTurns.Enabled = matchBoth.Enabled = on;
+        rpmBar.Enabled = !on && !sweep.Checked;   // the match sets the RPM
+        sweep.Enabled = !on;
+        if (!on) { bench.MatchA = bench.MatchB = null; matchNow.Text = ""; return; }
+        (string a, string b, double at) = i switch
+        {
+            1 => ("idle", "low", p.IdleRpm + 125),
+            2 => ("low", "high", (p.HiFrom + p.HiTo) / 2),
+            _ => ("low", "heavy", (p.IdleRpm + p.HiFrom) / 2),   // heavy plays on top of low across its range
+        };
+        bench.MatchRpm = (float)at;
+        if (pairChanged)
+        {
+            filling = true;
+            matchBase.Value = Math.Clamp(MatchField()!.Value, matchBase.Minimum, matchBase.Maximum);
+            filling = false;
+            bench.MatchA = a; bench.MatchB = b;
+            if (i == 3) matchBoth.Checked = true;   // heavy plays together with low in the game, too
+            bench.StartRequest = true;   // no-op when already running
+        }
+        bool has = engine.Loops.Contains(b);
+        matchNow.Text = !has ? $"this truck has no {b} loop"
+            : $"at {at:F0} RPM · {(engine.MatchPlaying is { } n ? "now: " + n : "both playing")}";
     }
 
     void Fill()
@@ -220,6 +283,7 @@ sealed class BenchPanel : UserControl
         repairBox.Checked = engine.Profile.RepairLoops;
         useHigh.Checked = engine.Profile.UseHigh;
         foreach (var i in new[] { 2, 3, 5 }) fields[i].box.Enabled = useHigh.Checked;
+        if (MatchField() is { } mf) matchBase.Value = Math.Clamp(mf.Value, matchBase.Minimum, matchBase.Maximum);
         filling = false;
     }
 
@@ -274,12 +338,17 @@ sealed class BenchPanel : UserControl
             rpmBar.Value = Math.Clamp(v, rpmBar.Minimum, rpmBar.Maximum);
         }
         if (bench.Truck is not null) status.Text = engine.Status;
-        foreach (var (name, gain, rate) in engine.LoopInfo())
+        bool heavy = engine.Loops.Contains("heavy");   // heavy base RPM, heavy volume, load gain: only for trucks with a heavy loop
+        foreach (var i in (int[])[6, 7, 9]) fields[i].box.Enabled = heavy;
+        UpdateMatch();
+        var info = engine.LoopInfo().ToDictionary(x => x.name, x => (x.gain, x.rate));
+        foreach (var loop in LoopRows)
         {
-            var (l, b, t) = loopRows[name];
+            var (l, b, t) = loopRows[loop];
+            bool cab = info[loop + " (cab)"].gain >= 0 && (bench.Cab || info[loop].gain < 0);   // a truck with only one variant plays it in both views
+            var (gain, rate) = info[cab ? loop + " (cab)" : loop];
             bool has = gain >= 0;
-            var key = name.Replace(" (cab)", "_2d");
-            l.Text = engine.RepairedLoops.Contains(key) ? name + " ✓ repaired" : name;
+            l.Text = engine.RepairedLoops.Contains(cab ? loop + "_2d" : loop) ? loop + " ✓ repaired" : loop;
             l.Enabled = has;
             b.Value = has ? Math.Clamp((int)(gain * 100), 0, 100) : 0;
             t.Text = has ? $"{gain:P0} · pitch ×{rate:F2}" : "not in this truck";
@@ -318,7 +387,7 @@ sealed class BenchPanel : UserControl
             File.WriteAllText(file, new JsonObject { ["repairs"] = repairs }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         var p = engine.Profile; var d = new Profile();
-        (p.MaxRpm, p.IdleRpm, p.HiFrom, p.HiTo, p.BaseRpm, p.BaseHigh) = (d.MaxRpm, d.IdleRpm, d.HiFrom, d.HiTo, d.BaseRpm, d.BaseHigh);
+        (p.MaxRpm, p.IdleRpm, p.HiFrom, p.HiTo, p.BaseRpm, p.BaseHigh, p.BaseHeavy) = (d.MaxRpm, d.IdleRpm, d.HiFrom, d.HiTo, d.BaseRpm, d.BaseHigh, d.BaseHeavy);
         (p.PitchOrig, p.PitchStr, p.HeavyVol, p.LoadGain, p.Smooth, p.UseHigh) = (d.PitchOrig, d.PitchStr, d.HeavyVol, d.LoadGain, d.Smooth, d.UseHigh);
         engine.SaveProfile();
         saveStatus.Text = $"Shipped default of {truck} cleared.";
@@ -344,6 +413,7 @@ sealed class BenchPanel : UserControl
         foreach (var (key, value, def) in keys)
             if (Math.Abs(value - def) < 1e-9) json.Remove(key); else json[key] = value;
         if (p.UseHigh) json.Remove("useHigh"); else json["useHigh"] = false;
+        if (p.BaseHeavy is { } bh && Math.Abs(bh - p.BaseRpm) > 1e-9) json["baseHeavy"] = bh; else json.Remove("baseHeavy");   // unset = follows low
         Directory.CreateDirectory(dir);
         var text = json.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(file, text);

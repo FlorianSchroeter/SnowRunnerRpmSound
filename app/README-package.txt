@@ -37,6 +37,7 @@ Feedback
 - Mode "Expert" -> the "Live details" box shows what the app reads from the game. A screenshot of it helps with any problem.
 - After a SnowRunner update the app may stop recognizing the game until it's adapted. The app tells you when a newer
   version is available (dot on the tray icon, "Update available" in the menu bar); install it via Help -> Updates.
+- Select your audio device in Windows before starting the app; after switching devices, restart the app.
 - Crackling sound: App -> Audio buffer -> 100 ms (or more), then exit the app via the tray and start it again.
 
 Data (settings, profiles, backup of initial.pak): %LOCALAPPDATA%\SnowRunnerRpmSound

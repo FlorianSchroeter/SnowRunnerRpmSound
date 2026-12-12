@@ -1,0 +1,7 @@
+{
+  "baseRpm": 1000,
+  "baseHigh": 1850,
+  "loadGain": 2,
+  "idleRpm": 750,
+  "maxRpm": 2250
+}

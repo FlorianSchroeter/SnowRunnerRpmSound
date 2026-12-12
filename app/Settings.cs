@@ -13,6 +13,9 @@ sealed class Profile
     public double HiTo { get; set; } = 1900;
     public double BaseRpm { get; set; } = 1200;
     public double BaseHigh { get; set; } = 1800;
+    /// <summary>Base RPM of the heavy loop; null = same as <see cref="BaseRpm"/>.</summary>
+    public double? BaseHeavy { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public double HeavyBase => BaseHeavy ?? BaseRpm;
     public bool PitchOrig { get; set; } = true;
     /// <summary>Off: the "high" loop never plays, "low" covers the whole RPM range (for trucks whose high loop doesn't fit).</summary>
     public bool UseHigh { get; set; } = true;

@@ -51,6 +51,7 @@ sealed class EngineController : IDisposable
     }
 
     public WaveOut Audio { get; }
+    string AudioText => $"audio buffer {Audio.BufferMs} ms, dropouts: {Audio.Dropouts}";
     public AppSettings Settings => store.Settings;
     public string? Truck { get; private set; }
     public Profile Profile { get; private set; } = new();
@@ -87,7 +88,15 @@ sealed class EngineController : IDisposable
         public volatile string? Truck, Solo;
         public volatile float Rpm = 650, Load;
         public volatile bool Cab, StartRequest, StopRequest, SoloFullRange = true;
+        /// <summary>Pitch match: these two loops play in turn (or together) at <see cref="MatchRpm"/>, everything else is silent.</summary>
+        public volatile string? MatchA, MatchB;
+        public volatile float MatchRpm;
+        public volatile bool MatchTogether;
     }
+    /// <summary>Pitch match: the loop playing right now (alternating mode), else null.</summary>
+    public string? MatchPlaying { get; private set; }
+    string? matchA, matchB;
+    bool matchTogether;
     public BenchState? Bench { get => bench; set => bench = value; }
     volatile BenchState? bench;
     bool inBench;
@@ -227,8 +236,8 @@ sealed class EngineController : IDisposable
         ShortStatus = $"{Truck ?? "unknown truck"} · {(running ? $"engine on · {rpm:F0} RPM" : "engine off")}" +
                       (paused ? " · paused" : "") + (m.Silent ? " · game in background" : "");
         Status = $"{Truck ?? "unknown truck"} · {(running ? "engine on" : "engine off")} · {rpm:F0} RPM (value {v:F3}) · load {m.Load ?? 0:F2}" +
-                 $" · camera {(m.Camera == s.CabValue ? "cab" : $"outside, zoom {zoomFrac:P0}, {camDist:F1} m, pan {pan:+0.00;-0.00}, front/back {20 * Math.Log10(distGain):+0.0;-0.0} dB, engine {engineAhead:F1} m ahead{(p.OrbitOffset is null ? " (default)" : "")}; orbit: {orbitStatus}")}{(paused ? " · PAUSED" : "")}{(m.Silent ? " · game muted" : "")}" +
-                 $" · game volume {volume.Master * volume.Truck:P0}";
+                 $" · camera {(m.Camera == s.CabValue ? "cab" : $"outside, zoom {zoomFrac:P0}, {camDist:F1} m, pan {pan:+0.00;-0.00}, front/back {20 * Math.Log10(distGain):+0.0;-0.0} dB, engine {engineAhead:F1} m ahead{(p.OrbitOffset is null ? " (default)" : "")}; orbit: {OrbitText(m, p)}")}{(paused ? " · PAUSED" : "")}{(m.Silent ? " · game muted" : "")}" +
+                 $" · game volume {volume.Master * volume.Truck:P0} · {AudioText}";
     }
 
     // A different SnowRunner.exe than the tested one is "untested"; if it also never gives a truck signal for 2 min of focused play,
@@ -268,20 +277,24 @@ sealed class EngineController : IDisposable
         if (b.StartRequest) { b.StartRequest = false; Start(quiet: false); }
         if (b.StopRequest) { b.StopRequest = false; Stop(quiet: false); }
         if (engineStartAt >= 0 && now >= engineStartAt) { engineStartAt = -1; mixer.EngineTc = 0.15f; mixer.EngineTarget = 1; }
-        rpm = running ? Math.Clamp(b.Rpm, 200, 6000) : Math.Max(200, rpm * 0.95);
+        matchA = b.MatchA; matchB = b.MatchB; matchTogether = b.MatchTogether;
+        bool matching = matchA is not null && matchB is not null;
+        rpm = running ? Math.Clamp(matching ? b.MatchRpm : b.Rpm, 200, 6000) : Math.Max(200, rpm * 0.95);
+        MatchPlaying = matching && !matchTogether ? (now / 1200 % 2 == 0 ? matchA : matchB) : null;   // 1.2 s each
         double target = Math.Min(1, b.Load * p.LoadGain);
         loadLevel += (target - loadLevel) * 0.045;
         solo = b.Solo;
         soloFull = b.SoloFullRange;
         SetTargets(p);
-        Status = ShortStatus = $"Test bench · {Truck ?? "no truck"} · {(running ? $"engine on · {rpm:F0} RPM" : "engine off")}";
+        Status = ShortStatus = $"Test bench · {Truck ?? "no truck"} · {(running ? $"engine on · {rpm:F0} RPM" : "engine off")} · {AudioText}";
     }
 
     // Back to live: drop the bench truck, so the game's truck loads again on the next signal.
     void LeaveBench()
     {
         inBench = false;
-        solo = null;
+        solo = matchA = matchB = null;
+        MatchPlaying = null;
         DropTruck();
     }
 
@@ -315,6 +328,7 @@ sealed class EngineController : IDisposable
         {
             if (!ls.TryGetValue(k, out var pair)) return;
             if (solo is not null) gain = k != solo ? 0 : soloFull ? 1 : gain;
+            if (matchA is not null && matchB is not null) gain = (k == matchA || k == matchB) && (matchTogether || k == MatchPlaying) ? 1 : 0;
             double c = pair.cab is not null && pair.outside is not null ? cabMix : pair.cab is not null ? 1 : 0;
             float r = (float)Rate(reference);
             if (pair.outside is { } o) { o.TargetGain = (float)(Clamp(gain) * Math.Cos(c * Math.PI / 2) * zoomGain * distGain); o.TargetRate = r; o.TargetPan = (float)pan; }
@@ -323,11 +337,18 @@ sealed class EngineController : IDisposable
         Set("idle", Math.Cos(toLow * Math.PI / 2), p.IdleRpm);
         Set("low", run * Math.Cos(toHigh * Math.PI / 2), p.BaseRpm);
         Set("high", run * Math.Sin(toHigh * Math.PI / 2), p.BaseHigh);
-        Set("heavy", run * p.HeavyVol * loadLevel, p.BaseRpm);
+        Set("heavy", run * p.HeavyVol * loadLevel, p.HeavyBase);
     }
 
     // While the truck stands still, collect camera positions; once they cover ≥ 120° of a clean circle, the circle's center
     // (the camera's orbit point) gives the truck's orbit offset along its heading, saved in the profile.
+    // Why the orbit isn't learning, if it isn't.
+    string OrbitText(GameSample m, Profile p) =>
+        orbitStatus is { Length: > 0 } ? orbitStatus
+        : p.OrbitOffset is { } o ? $"learned earlier ({o:+0.00;-0.00} m); \"Relearn engine position\" to redo"
+        : m.Geo is null ? "no truck/camera position read"
+        : "circle the parked truck with the camera";
+
     void LearnOrbit(Geometry g, System.Numerics.Vector3 fwd)
     {
         if (orbit.Count > 0 && System.Numerics.Vector3.Distance(g.TruckPos, orbitTruck) > 0.3f) { orbit.Clear(); orbitStatus = "truck moved, restarted"; }
@@ -432,6 +453,7 @@ sealed class EngineController : IDisposable
         Profile = store.LoadProfile(truck);
         calHist.Clear();
         orbit.Clear();
+        orbitStatus = "";   // no stale status from the previous truck
         loops = [];
         mixer.SetLoops([]);
         TruckChanged?.Invoke();
@@ -443,6 +465,8 @@ sealed class EngineController : IDisposable
 
     /// <summary>Loops of the current truck that play repaired.</summary>
     public IReadOnlySet<string> RepairedLoops { get; private set; } = new HashSet<string>();
+    /// <summary>Loop anchors the current truck has (idle, low, high, heavy).</summary>
+    public IReadOnlyCollection<string> Loops => loops.Keys;
 
     void LoadLoops(string truck)
     {

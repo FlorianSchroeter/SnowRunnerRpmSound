@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>SnowRunnerRpmSound</AssemblyName>
     <!-- Release version; the GitHub release tag is v + this. -->
-    <Version>0.1.5</Version>
+    <Version>0.1.6</Version>
     <RootNamespace>SnowRunnerRpmSound</RootNamespace>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <!-- Runs on a newer .NET if 10 isn't installed (framework-dependent package for testers). -->

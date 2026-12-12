@@ -115,6 +115,11 @@ sealed unsafe class WaveOut : IDisposable
     readonly float[] mix = new float[Frames * 2];
     nint h;
     volatile bool stop;
+    volatile int dropouts;
+
+    /// <summary>How often the whole queue had been played before new audio arrived (audible as a crackle).</summary>
+    public int Dropouts => dropouts;
+    public int BufferMs => Count * 10;
 
     public WaveOut(Action<float[], int> render, int bufferMs)
     {
@@ -143,8 +148,15 @@ sealed unsafe class WaveOut : IDisposable
         finally { if (mmcss != 0) AvRevertMmThreadCharacteristics(mmcss); }
     }
 
+    bool QueueEmpty()
+    {
+        for (int i = 0; i < Count; i++) if ((Volatile.Read(ref hdrs[i].Flags) & WhdrDone) == 0) return false;
+        return true;
+    }
+
     void Run()
     {
+        bool started = false;
         while (!stop)
         {
             for (int i = 0; i < Count; i++)
@@ -153,6 +165,8 @@ sealed unsafe class WaveOut : IDisposable
                 render(mix, Frames);
                 var dst = (short*)hdrs[i].Data;
                 for (int k = 0; k < Frames * 2; k++) dst[k] = (short)(Math.Clamp(mix[k], -1f, 1f) * 32767);
+                if (started && QueueEmpty()) dropouts++;   // everything played already: this buffer comes too late
+                started = true;
                 hdrs[i].Flags &= ~(uint)WhdrDone;
                 waveOutWrite(h, &hdrs[i], sizeof(WaveHdr));
             }

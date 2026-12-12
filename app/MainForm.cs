@@ -181,14 +181,16 @@ sealed class MainForm : Form
             "RPM where the game's \"low\" engine loop starts blending into the \"high\" loop.");
         AddField(pp, "Low → high to RPM", 0, 9000, 50, 0, p => p.HiTo, (p, v) => p.HiTo = v,
             "RPM where only the \"high\" loop is left. Set both values very high to never use \"high\".");
-        AddField(pp, "Low/heavy base RPM", 100, 6000, 50, 0, p => p.BaseRpm, (p, v) => p.BaseRpm = v,
-            "RPM the \"low\" and \"heavy\" loops sound like unchanged. Above it they are pitched up, below it down.");
+        AddField(pp, "Low base RPM", 100, 6000, 50, 0, p => p.BaseRpm, (p, v) => p.BaseRpm = v,
+            "RPM the \"low\" loop sounds like unchanged. Above it it is pitched up, below it down.");
         AddField(pp, "High base RPM", 100, 6000, 50, 0, p => p.BaseHigh, (p, v) => p.BaseHigh = v,
             "RPM the \"high\" loop sounds like unchanged.");
-        AddField(pp, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v,
-            "How much the pitch follows the RPM. 0 = never, 1 = fully. Lower sounds more natural with the game's loops.");
+        AddField(pp, "Heavy base RPM", 100, 6000, 50, 0, p => p.HeavyBase, (p, v) => p.BaseHeavy = v,
+            "RPM the \"heavy\" loop sounds like unchanged. Same as low base RPM until changed.");
         AddField(pp, "Heavy volume", 0, 1, 0.05m, 2, p => p.HeavyVol, (p, v) => p.HeavyVol = v,
             "Loudness of the straining \"heavy\" loop at full engine load (climbing, mud).");
+        AddField(pp, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v,
+            "How much the pitch follows the RPM. 0 = never, 1 = fully. Lower sounds more natural with the game's loops.");
         AddField(pp, "Load gain", 0, 5, 0.1m, 2, p => p.LoadGain, (p, v) => p.LoadGain = v,
             "How early \"heavy\" comes in with engine load. Higher = sooner and louder.");
         AddField(pp, "Crossfade ms", 5, 500, 5, 0, p => p.Smooth, (p, v) => p.Smooth = v,
@@ -239,7 +241,12 @@ sealed class MainForm : Form
         onTruckChanged = () => { if (IsHandleCreated) BeginInvoke(FillProfile); };
         engine.TruckChanged += onTruckChanged;
         FillProfile();
-        timer.Tick += (_, _) => { shortStatus.Text = engine.ShortStatus; details.Text = engine.Status; UpdateDefaultButtons(); UpdateVersionWarning(); };
+        timer.Tick += (_, _) =>
+        {
+            shortStatus.Text = engine.ShortStatus; details.Text = engine.Status; UpdateDefaultButtons(); UpdateVersionWarning();
+            bool heavy = engine.Loops.Contains("heavy");   // heavy base RPM, heavy volume, load gain: only for trucks with a heavy loop
+            foreach (var i in (int[])[8, 9, 11]) profileFields[i].box.Enabled = heavy;
+        };
         timer.Start();
         BuildMenu();
         mode = startInBench ? Mode.Bench : s.ShowExpert ? Mode.Expert : Mode.Basic;
@@ -387,7 +394,7 @@ sealed class MainForm : Form
         // Live details: tall enough for the longest realistic status line at this width, plus the group title.
         const string Longest = "international_scout_800 · engine on · 2600 RPM (value 0.887) · load 0.85 · camera outside, zoom 100%, 14.7 m, " +
                                "pan -0.60, front/back +6.0 dB, engine 4.0 m ahead (default); orbit: 120 points, arc 115°, radius 14.7 m, " +
-                               "deviation 0.25 m · PAUSED · game muted · game volume 100%";
+                               "deviation 0.25 m · PAUSED · game muted · game volume 100% · audio buffer 200 ms, dropouts: 1234";
         int textH = TextRenderer.MeasureText(Longest, Font, new Size(leftW - 2 * 8 - 10, 0), TextFormatFlags.WordBreak).Height;
         live.Size = new Size(leftW, textH + 2 * 8 + 22);
     }
@@ -526,7 +533,7 @@ sealed class MainForm : Form
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         var p = engine.Profile;
         var d = store.DefaultProfile(truck);   // tested values shipped with the app for this truck, else the general defaults
-        (p.MaxRpm, p.IdleRpm, p.HiFrom, p.HiTo, p.BaseRpm, p.BaseHigh) = (d.MaxRpm, d.IdleRpm, d.HiFrom, d.HiTo, d.BaseRpm, d.BaseHigh);
+        (p.MaxRpm, p.IdleRpm, p.HiFrom, p.HiTo, p.BaseRpm, p.BaseHigh, p.BaseHeavy) = (d.MaxRpm, d.IdleRpm, d.HiFrom, d.HiTo, d.BaseRpm, d.BaseHigh, d.BaseHeavy);
         (p.PitchOrig, p.PitchStr, p.HeavyVol, p.LoadGain, p.Smooth, p.UseHigh) = (d.PitchOrig, d.PitchStr, d.HeavyVol, d.LoadGain, d.Smooth, d.UseHigh);
         engine.SaveProfile();
         FillProfile();
@@ -544,7 +551,7 @@ sealed class MainForm : Form
         var p = engine.Profile;
         resetProfileBtn.Enabled = engine.Truck is not null && truckDefaults is { } t &&
             (!Same(p.MaxRpm, t.MaxRpm) || !Same(p.IdleRpm, t.IdleRpm) || !Same(p.HiFrom, t.HiFrom) || !Same(p.HiTo, t.HiTo) ||
-             !Same(p.BaseRpm, t.BaseRpm) || !Same(p.BaseHigh, t.BaseHigh) || p.PitchOrig != t.PitchOrig || !Same(p.PitchStr, t.PitchStr) ||
+             !Same(p.BaseRpm, t.BaseRpm) || !Same(p.BaseHigh, t.BaseHigh) || !Same(p.HeavyBase, t.HeavyBase) || p.PitchOrig != t.PitchOrig || !Same(p.PitchStr, t.PitchStr) ||
              !Same(p.HeavyVol, t.HeavyVol) || !Same(p.LoadGain, t.LoadGain) || !Same(p.Smooth, t.Smooth) || p.UseHigh != t.UseHigh);
     }
 
@@ -606,7 +613,13 @@ sealed class MainForm : Form
     void AddField(TableLayoutPanel t, string label, decimal min, decimal max, decimal step, int decimals, Func<Profile, double> get, Action<Profile, double> set, string tip)
     {
         var box = new NumericUpDown { Minimum = min, Maximum = max, Increment = step, DecimalPlaces = decimals, Width = 90 };
-        box.ValueChanged += (_, _) => { if (filling) return; set(engine.Profile, (double)box.Value); engine.SaveProfile(); };
+        box.ValueChanged += (_, _) =>
+        {
+            if (filling) return;
+            set(engine.Profile, (double)box.Value);
+            engine.SaveProfile();
+            if (engine.Profile.BaseHeavy is null) SyncField(profileFields[8].box, engine.Profile.HeavyBase);   // heavy base follows low until set
+        };
         var l = new Label { Text = label, AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
         t.Controls.Add(l);
         t.Controls.Add(box);
@@ -614,6 +627,8 @@ sealed class MainForm : Form
         Tip(box, tip);
         profileFields.Add((box, get, set));
     }
+
+    void SyncField(NumericUpDown box, double v) { filling = true; box.Value = Math.Clamp((decimal)v, box.Minimum, box.Maximum); filling = false; }
 
     void Setting(FlowLayoutPanel p, string label, decimal min, decimal max, decimal step, int decimals, Func<double> get, Action<double> set, string tip)
     {

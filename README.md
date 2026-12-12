@@ -43,7 +43,9 @@ Per truck, once: idle 3 s, then full throttle standing still 2 s (calibrates the
 
 Settings, profiles and the `initial.pak` backup live in `%LOCALAPPDATA%\SnowRunnerRpmSound`.
 
-**Crackling sound:** App → Audio buffer → 100 ms or more, then restart the app.
+**Crackling sound:** App → Audio buffer → 100 ms or more, then restart the app. Seen with a wireless headset, where 150 ms helped.
+
+**Audio device:** select it in Windows before starting the app. Switching devices while the app runs isn't supported; restart the app afterwards.
 
 **Updates:** the app looks for a newer release on GitHub at start and once a day, and only notifies you (tray icon dot, "Update available" in the menu bar). Nothing is installed until you press "Update now" under Help → Updates…; settings and profiles stay. GitHub sees your IP address with each check; turn it off under App → Check for updates.
 
