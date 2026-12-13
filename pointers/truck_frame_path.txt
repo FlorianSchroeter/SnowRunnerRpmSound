@@ -1,3 +1,3 @@
 # Truck frame of the active truck: forward vector at +0 (x, y, z), position at +0x30 (x, y, z), in world coordinates.
-# Survived restart + truck switch. Some frames read an unrelated object (not a unit vector): skip those.
-SnowRunner.exe+02A627C0: 470,2B8,F58
+# Belongs to the same active-truck object as the RPM. Read correctly in every sample on three trucks, survived restart + truck switch.
+SnowRunner.exe+02A93BE8: 20,510,50

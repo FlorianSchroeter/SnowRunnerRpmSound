@@ -1,3 +1,4 @@
 {
-  "useHigh": false
+  "baseLow": 800,
+  "baseHigh": 1800
 }

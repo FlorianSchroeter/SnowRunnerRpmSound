@@ -15,13 +15,32 @@ sealed record Clip(float[] Data, int Rate)
 
 /// <summary>
 /// A truck's original engine sounds. Loops keyed "idle", "low", "high", "heavy" plus "_2d" (cab); one-shots "start", "stop".
-/// OriginX/OriginZ: engine sound position (x forward, z sideways) and CameraX: the outside camera's orbit center (x forward), both in meters
-/// relative to the cab frame, from the truck XML's Sounds Origin and Camera Center.
+/// EngineSide: the engine's sideways position in meters, from the truck XML's Sounds Origin.
 /// </summary>
-sealed record TruckSoundSet(Dictionary<string, Clip> Loops, Dictionary<string, List<Clip>> Shots, double OriginX, double OriginZ, double CameraX)
+sealed record TruckSoundSet(Dictionary<string, Clip> Loops, Dictionary<string, List<Clip>> Shots, double EngineSide)
 {
     /// <summary>CRC32 of each loop's sound file in the pak, to match repair recipes.</summary>
     public Dictionary<string, uint> LoopCrc { get; init; } = [];
+    /// <summary>Seconds the game cranks before the engine runs (EngineStartDelay): in the game's current file, and in the original.</summary>
+    public double StartDelay { get; init; } = 1;
+    public double OriginalStartDelay { get; init; } = 1;
+
+    /// <summary>Second at which the idle loop should come in under a start sound: shortly before it drops below the idle loop's level for good.</summary>
+    public double IdleFrom(Clip start)
+    {
+        if ((Loops.GetValueOrDefault("idle") ?? Loops.GetValueOrDefault("idle_2d")) is not { } idle) return Math.Max(0, start.Seconds - 1.2);
+        static double Power(Clip c, int from, int count)
+        {
+            double sum = 0;
+            foreach (float x in c.Data.AsSpan(from * 2, count * 2)) sum += x * x;
+            return sum / (count * 2);
+        }
+        double limit = Power(idle, 0, idle.Frames) * 0.5;   // -3 dB
+        int step = start.Rate / 10;
+        for (int i = start.Frames / step - 1; i >= 0; i--)
+            if (Power(start, i * step, step) >= limit) return Math.Max(0, (i + 1) * 0.1 - 0.5);
+        return Math.Max(0, start.Seconds - 1.2);
+    }
 }
 
 static class Paks
@@ -98,6 +117,7 @@ static class Paks
             }
             catch (InvalidDataException) { }
         }
+        double delay = Delay(xml);   // from the file the game uses, not the backup
         if (originalInitialPak is not null && File.Exists(originalInitialPak))
         {
             using var z = ZipFile.OpenRead(originalInitialPak);
@@ -123,13 +143,13 @@ static class Paks
                 else if (loops.TryAdd(kind, clip)) crcs[kind] = crc;
             }
         }
-        var o = Regex.Match(xml, @"<Sounds\b[^>]*?Origin=""\(\s*([-\d.]+)\s*;\s*[-\d.]+\s*;\s*([-\d.]+)\s*\)""", RegexOptions.Singleline);
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        var c = Regex.Match(xml, @"<Camera\b[^>]*?Center=""\(\s*([-\d.]+)\s*;", RegexOptions.Singleline);
-        double camX = c.Success ? double.Parse(c.Groups[1].Value, inv) : -2.5;   // P12 value when missing
-        return (o.Success ? new TruckSoundSet(loops, shots, double.Parse(o.Groups[1].Value, inv), double.Parse(o.Groups[2].Value, inv), camX)
-                          : new TruckSoundSet(loops, shots, 2, 0, camX)) with { LoopCrc = crcs };
+        var o = Regex.Match(xml, @"<Sounds\b[^>]*?Origin=""\([^;""]*;[^;""]*;\s*([-\d.]+)\s*\)""", RegexOptions.Singleline);
+        double side = o.Success ? double.Parse(o.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        return new TruckSoundSet(loops, shots, side) { LoopCrc = crcs, StartDelay = delay, OriginalStartDelay = Delay(xml) };
     }
+
+    static double Delay(string xml) => Regex.Match(xml, @"EngineStartDelay=""([\d.]+)""") is { Success: true } m
+        ? double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 1;
 
     static string ReadText(ZipArchiveEntry e)
     {
@@ -221,7 +241,7 @@ static class WavCodec
 enum GameMute { None = 0, Engine = 1, StartStop = 2, Rev = 4, Acc = 8 }
 
 /// <summary>
-/// Mutes selected sound groups of all trucks in initial.pak (sets their Sound="" in the truck XMLs).
+/// Mutes selected sound groups of all trucks in initial.pak (sets their Sound="" in the truck XMLs) and sets start delays of single trucks.
 /// Keeps a backup of the original and re-patches after game updates (any pak that isn't our patched one counts as original).
 /// </summary>
 sealed class MutePatcher(string dataDir)
@@ -229,7 +249,7 @@ sealed class MutePatcher(string dataDir)
     static readonly Regex TruckXml = new(@"classes/trucks/[^/]+\.xml$", RegexOptions.IgnoreCase);
 
     // Applied: which groups the patched pak mutes. Missing in old state files, which always muted engine, rev and acc.
-    sealed record State(string? OrigHash, string? PatchedHash, long PatchedSize, DateTime PatchedTime, GameMute? Applied = null);
+    sealed record State(string? OrigHash, string? PatchedHash, long PatchedSize, DateTime PatchedTime, GameMute? Applied = null, SortedDictionary<string, double>? Delays = null);
 
     string StateFile => Path.Combine(dataDir, "mute_state.json");
     public string BackupFile => Path.Combine(dataDir, "initial.pak.orig");
@@ -259,17 +279,25 @@ sealed class MutePatcher(string dataDir)
         return result;
     }
 
+    /// <summary>True if the game's pak mutes exactly these groups and has exactly these start delays (truck → seconds).</summary>
+    public bool Matches(string pak, GameMute want, SortedDictionary<string, double> delays)
+    {
+        if (Applied(pak) != want) return false;
+        var now = want == GameMute.None ? [] : Load().Delays ?? [];
+        return now.Count == delays.Count && now.All(d => delays.TryGetValue(d.Key, out var v) && v == d.Value);
+    }
+
     /// <summary>True if this app had patched the pak, but the game's file is an original again (game update or Steam file check).</summary>
     public bool Overwritten(string pak) => Load().PatchedHash is not null && Applied(pak) == GameMute.None;
 
     /// <summary>The original pak: the backup while patched, else the game's own file.</summary>
     public string? OriginalPak(string pak) => Applied(pak) != GameMute.None ? (File.Exists(BackupFile) ? BackupFile : null) : pak;
 
-    /// <summary>Makes the game's pak mute exactly the given groups (None restores the original). Only while the game is closed.</summary>
-    public void Apply(string pak, GameMute want)
+    /// <summary>Makes the game's pak mute exactly the given groups and use the start delays (None restores the original). Only while the game is closed.</summary>
+    public void Apply(string pak, GameMute want, SortedDictionary<string, double> delays)
     {
         var current = Applied(pak);
-        if (current == want) return;
+        if (Matches(pak, want, delays)) return;
         if (GameReader.GameRunning) throw new InvalidOperationException("Close SnowRunner first.");
         Directory.CreateDirectory(dataDir);
         var s = Load();
@@ -284,16 +312,18 @@ sealed class MutePatcher(string dataDir)
         if (want == GameMute.None)
         {
             File.Copy(BackupFile, pak, true);
-            Save(s with { PatchedHash = null, Applied = GameMute.None });
+            Save(s with { PatchedHash = null, Applied = GameMute.None, Delays = null });
             return;
         }
         string tmp = pak + ".rpmsound.tmp";
-        WritePatched(BackupFile, tmp, want);
+        WritePatched(BackupFile, tmp, want, delays);
         File.Copy(tmp, pak, true);
         File.Delete(tmp);
         var fi = new FileInfo(pak);
-        Save(s with { PatchedHash = Hash(pak), PatchedSize = fi.Length, PatchedTime = fi.LastWriteTimeUtc, Applied = want });
+        Save(s with { PatchedHash = Hash(pak), PatchedSize = fi.Length, PatchedTime = fi.LastWriteTimeUtc, Applied = want, Delays = delays });
     }
+
+    static readonly Regex DelayAttr = new(@"(\bEngineStartDelay="")[^""]*""");
 
     static Regex SoundsOf(GameMute what)
     {
@@ -305,7 +335,7 @@ sealed class MutePatcher(string dataDir)
         return new($@"(<(?:{string.Join('|', names)}))(\s+Sound=)""[^""]*""");
     }
 
-    internal static void WritePatched(string src, string dst, GameMute what)
+    internal static void WritePatched(string src, string dst, GameMute what, SortedDictionary<string, double>? delays = null)
     {
         var sounds = SoundsOf(what);
         using var inZ = ZipFile.OpenRead(src);
@@ -324,7 +354,10 @@ sealed class MutePatcher(string dataDir)
             var bytes = ms.ToArray();
             bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
             var text = Encoding.UTF8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0));
-            var muted = Encoding.UTF8.GetBytes(sounds.Replace(text, "$1$2\"\""));
+            text = sounds.Replace(text, "$1$2\"\"");
+            if (delays is not null && delays.TryGetValue(Path.GetFileNameWithoutExtension(e.Name).ToLowerInvariant(), out var delay))
+                text = DelayAttr.Replace(text, m => m.Groups[1].Value + delay.ToString("0.0##", System.Globalization.CultureInfo.InvariantCulture) + "\"", 1);
+            var muted = Encoding.UTF8.GetBytes(text);
             if (bom) w.Write([0xEF, 0xBB, 0xBF]);
             w.Write(muted);
         }

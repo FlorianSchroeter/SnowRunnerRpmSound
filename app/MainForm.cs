@@ -19,6 +19,9 @@ sealed class MainForm : Form
     readonly Label muteStatus = new() { AutoSize = true, MaximumSize = new Size(W - 30, 0), Padding = new Padding(0, 4, 0, 0) };
     readonly GroupBox profileBox = Group("Truck profile");
     readonly CheckBox useHigh = new() { Text = "Use the \"high\" loop", AutoSize = true };
+    readonly CheckBox afterCranking = new() { Text = "Engine after cranking", AutoSize = true };
+    NumericUpDown? delayBox;   // grayed out while "Engine after cranking" is off
+    NumericUpDown heavyBase = null!;
     readonly List<NumericUpDown> highBoxes = [];   // grayed out while "high" is off
     readonly Label calStatus = new() { AutoSize = true, MaximumSize = new Size(W - 30, 0) };
     readonly List<(NumericUpDown box, Func<Profile, double> get, Action<Profile, double> set)> profileFields = [];
@@ -28,13 +31,16 @@ sealed class MainForm : Form
     readonly Button defaultsBtn = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
     readonly Button outsideDefaults = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
     readonly Button resetProfileBtn = new() { Text = "Reset truck profile", AutoSize = true };
-    readonly ToolTip tips = new() { AutoPopDelay = 30_000, InitialDelay = 400, ReshowDelay = 200 };
+    readonly ToolTip tips = Tips.New();
     readonly List<Action> refresh = [];          // puts app settings back into the controls (after a reset)
     readonly List<Label> settingLabels = [];     // outside-sound labels, sized to the longest text
     readonly List<Control> leftRigid = [], rightRigid = [];   // elements that don't wrap and set each column's width
     readonly System.Windows.Forms.Timer timer = new() { Interval = 250 };
     readonly Action onTruckChanged;
     readonly MenuStrip menu = new() { ShowItemToolTips = true, Padding = new Padding(6, 2, 10, 2) };   // right padding: "Test bench" clear of the edge
+    readonly StatusStrip statusLine = new() { SizingGrip = false, ShowItemToolTips = true };
+    readonly ToolStripStatusLabel message = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+    long messageUntil;
     readonly FlowLayoutPanel columns;
     readonly BenchPanel benchPanel;
     readonly Dictionary<Mode, ToolStripButton> modeButtons = [];
@@ -78,6 +84,9 @@ sealed class MainForm : Form
         root.Controls.Add(columns);
         benchPanel = new BenchPanel(engine) { Visible = false };
         root.Controls.Add(benchPanel);
+        benchPanel.Message += ShowMessage;
+        statusLine.Items.Add(message);
+        Controls.Add(statusLine);
         Controls.Add(menu);   // added after the filling panel, so it docks on top
         MainMenuStrip = menu;
 
@@ -169,43 +178,47 @@ sealed class MainForm : Form
         right.Controls.Add(outside);
 
         var pp = new TableLayoutPanel { ColumnCount = 4, AutoSize = true };
-        AddField(pp, "Value at idle", 0, 2, 0.001m, 3, p => p.VIdle, (p, v) => p.VIdle = v,
-            "The game's internal RPM value at idle. Set by calibration.");
-        AddField(pp, "Value at max", 0, 2, 0.001m, 3, p => p.VMax, (p, v) => p.VMax = v,
-            "The game's internal RPM value at full throttle standing still. Set by calibration.");
-        AddField(pp, "Idle RPM", 100, 3000, 10, 0, p => p.IdleRpm, (p, v) => p.IdleRpm = v,
-            "RPM the tachometer shows at idle. Read it off the needle in the cab.");
-        AddField(pp, "Max RPM", 500, 6000, 50, 0, p => p.MaxRpm, (p, v) => p.MaxRpm = v,
-            "RPM the tachometer shows at full throttle standing still.");
-        AddField(pp, "Low → high from RPM", 0, 9000, 50, 0, p => p.HiFrom, (p, v) => p.HiFrom = v,
-            "RPM where the game's \"low\" engine loop starts blending into the \"high\" loop.");
-        AddField(pp, "Low → high to RPM", 0, 9000, 50, 0, p => p.HiTo, (p, v) => p.HiTo = v,
-            "RPM where only the \"high\" loop is left. Set both values very high to never use \"high\".");
-        AddField(pp, "Low base RPM", 100, 6000, 50, 0, p => p.BaseRpm, (p, v) => p.BaseRpm = v,
-            "RPM the \"low\" loop sounds like unchanged. Above it it is pitched up, below it down.");
-        AddField(pp, "High base RPM", 100, 6000, 50, 0, p => p.BaseHigh, (p, v) => p.BaseHigh = v,
-            "RPM the \"high\" loop sounds like unchanged.");
-        AddField(pp, "Heavy base RPM", 100, 6000, 50, 0, p => p.HeavyBase, (p, v) => p.BaseHeavy = v,
-            "RPM the \"heavy\" loop sounds like unchanged. Same as low base RPM until changed.");
-        AddField(pp, "Heavy volume", 0, 1, 0.05m, 2, p => p.HeavyVol, (p, v) => p.HeavyVol = v,
-            "Loudness of the straining \"heavy\" loop at full engine load (climbing, mud).");
-        AddField(pp, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v,
-            "How much the pitch follows the RPM. 0 = never, 1 = fully. Lower sounds more natural with the game's loops.");
-        AddField(pp, "Load gain", 0, 5, 0.1m, 2, p => p.LoadGain, (p, v) => p.LoadGain = v,
-            "How early \"heavy\" comes in with engine load. Higher = sooner and louder.");
-        AddField(pp, "Crossfade ms", 5, 500, 5, 0, p => p.Smooth, (p, v) => p.Smooth = v,
-            "How smoothly the loops follow RPM changes. Higher = softer, but slightly delayed.");
-        // Low → high from/to and high base RPM only matter while "high" plays.
-        highBoxes.AddRange([profileFields[4].box, profileFields[5].box, profileFields[7].box]);
+        // Same order as on the test bench: RPM values on the left, the settings that go with them on the right.
+        var idle = AddField(pp, "Idle RPM", 100, 3000, 10, 0, p => p.IdleRpm, (p, v) => p.IdleRpm = v, Tips.IdleRpm);
+        var lowFade = AddField(pp, "Idle → low fade (RPM)", 0, 5000, 50, 0, p => p.LowFade, (p, v) => p.LowFade = v, Tips.LowFade);
+        var lowBase = AddField(pp, "Low base RPM", 100, 6000, 50, 0, p => p.BaseLow, (p, v) => p.BaseLow = v, Tips.LowBase);
+        var highFrom = AddField(pp, "Low → high from RPM", 0, 9000, 50, 0, p => p.HiFrom, (p, v) => p.HiFrom = v, Tips.HighFrom);
+        var highBase = AddField(pp, "High base RPM", 100, 6000, 50, 0, p => p.BaseHigh, (p, v) => p.BaseHigh = v, Tips.HighBase);
+        var highTo = AddField(pp, "Low → high to RPM", 0, 9000, 50, 0, p => p.HiTo, (p, v) => p.HiTo = v, Tips.HighTo);
+        heavyBase = AddField(pp, "Heavy base RPM", 100, 6000, 50, 0, p => p.HeavyBase, (p, v) => p.BaseHeavy = v, Tips.HeavyBase);
+        var heavyVolume = AddField(pp, "Heavy volume", 0, 1, 0.05m, 2, p => p.HeavyVol, (p, v) => p.HeavyVol = v, Tips.HeavyVolume);
+        var max = AddField(pp, "Max RPM", 500, 6000, 50, 0, p => p.MaxRpm, (p, v) => p.MaxRpm = v, Tips.MaxRpm);
+        var loadGain = AddField(pp, "Load gain", 0, 5, 0.1m, 2, p => p.LoadGain, (p, v) => p.LoadGain = v, Tips.LoadGain);
+        var pitch = AddField(pp, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v, Tips.PitchStrength);
+        var smooth = AddField(pp, "Crossfade ms", 5, 500, 5, 0, p => p.Smooth, (p, v) => p.Smooth = v, Tips.Crossfade);
+        highBoxes.AddRange([highFrom, highTo, highBase]);
         useHigh.CheckedChanged += (_, _) =>
         {
             foreach (var b in highBoxes) b.Enabled = useHigh.Checked;
             if (filling) return;
             engine.Profile.UseHigh = useHigh.Checked; engine.SaveProfile();
         };
-        Tip(useHigh, "Off: this truck's \"high\" loop never plays and \"low\" covers the whole RPM range. For trucks whose high loop doesn't fit.");
+        Tip(useHigh, Tips.UseHigh);
         pp.Controls.Add(useHigh);
         pp.SetColumnSpan(useHigh, 4);
+        afterCranking.CheckedChanged += (_, _) =>
+        {
+            UpdateCranking();
+            if (filling) return;
+            engine.Profile.EngineAfterCranking = afterCranking.Checked; engine.SaveProfile();
+            UpdateGameFileState();
+        };
+        Tip(afterCranking, Tips.AfterCranking);
+        pp.Controls.Add(afterCranking);
+        pp.SetColumnSpan(afterCranking, 2);
+        delayBox = AddField(pp, "Engine start delay (s)", 0.1m, 5, 0.1m, 2, p => engine.StartDelay(p), (p, v) => p.StartDelay = Math.Round(v, 2), Tips.StartDelay);
+        // Last, right above the calibration status and buttons they belong to.
+        var valueIdle = AddField(pp, "Value at idle", 0, 2, 0.001m, 3, p => p.VIdle, (p, v) => p.VIdle = v,
+            "The game's internal RPM value at idle. Set by calibration.");
+        var valueMax = AddField(pp, "Value at max", 0, 2, 0.001m, 3, p => p.VMax, (p, v) => p.VMax = v,
+            "The game's internal RPM value at max RPM. Fixed at 1 for trucks with known dial values, else set by calibration.");
+        int tab = 0;   // Tab goes down the left column, then down the right one
+        foreach (var c in new Control[] { idle, lowBase, highBase, heavyBase, max, lowFade, highFrom, highTo, heavyVolume, loadGain, pitch, smooth, useHigh, afterCranking, delayBox, valueIdle, valueMax }) c.TabIndex = tab++;
         var pf = Flow();
         AddNote(pf, "Values of the truck you're driving; saved per truck.");
         pf.Controls.Add(pp);
@@ -214,25 +227,21 @@ sealed class MainForm : Form
         pf.SetFlowBreak(calStatus, true);
         var recal = new Button { Text = "Recalibrate", AutoSize = true };
         recal.Click += (_, _) => { engine.Profile.CalIdle = engine.Profile.CalMax = false; engine.SaveProfile(); FillProfile(); };
-        var relearn = new Button { Text = "Relearn engine position", AutoSize = true };
-        relearn.Click += (_, _) => { engine.Profile.OrbitOffset = null; engine.SaveProfile(); FillProfile(); };
         resetProfileBtn.Click += (_, _) => ResetProfile();
         Tip(recal, "Forgets this truck's value at idle and at max; they're learned again while you drive.");
-        Tip(relearn, "Forgets where this truck's engine sits; circle the parked truck once with the camera to learn it again.");
-        Tip(resetProfileBtn, "Sets this truck's sound values back to defaults. Learned values (idle, max, engine position) stay.");
+        Tip(resetProfileBtn, "Sets this truck's sound values back to defaults. Learned values (idle, max) stay.");
         var autoCal = Check("Auto-calibrate value range", s.AutoCalibrate, v => s.AutoCalibrate = v);
         autoCalBox = autoCal;   // a global setting: stays active without a truck
         refresh.Add(() => autoCal.Checked = s.AutoCalibrate);
-        Tip(autoCal, "Learns the values at idle and at max while you drive: idle for 3 s, then full throttle standing still for 2 s.");
+        Tip(autoCal, "Learns the values at idle and at max while you drive: idle for 3 s, then full throttle for 2 s, parked or (if max isn't learned) while driving.");
         // One table row with left-anchored cells, so the checkbox sits on the buttons' vertical center.
-        var actions = new TableLayoutPanel { ColumnCount = 4, RowCount = 1, AutoSize = true };
-        foreach (var c in new Control[] { recal, relearn, resetProfileBtn, autoCal }) { c.Anchor = AnchorStyles.Left; actions.Controls.Add(c); }
+        var actions = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, AutoSize = true };
+        foreach (var c in new Control[] { recal, resetProfileBtn, autoCal }) { c.Anchor = AnchorStyles.Left; actions.Controls.Add(c); }
         autoCal.Margin = new Padding(12, 3, 3, 3);
         pf.Controls.Add(actions);
         pf.SetFlowBreak(actions, true);
         pf.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(W - 30, 0),
-            Text = "How to: idle 3 s, then full throttle standing still 2 s (game window focused). Idle and max RPM stay manual: read them off the needle. " +
-                   "Engine position: circle the parked truck once with the camera." });
+            Text = "How to: idle 3 s (game window focused). Unless max is \"from the dial\": full throttle standing still 2 s, or while driving if max isn't learned, and read idle and max RPM off the needle." });
         profileBox.Controls.Add(pf);
         profilePanel = pf;
         right.Controls.Add(profileBox);
@@ -244,8 +253,9 @@ sealed class MainForm : Form
         timer.Tick += (_, _) =>
         {
             shortStatus.Text = engine.ShortStatus; details.Text = engine.Status; UpdateDefaultButtons(); UpdateVersionWarning();
+            if (message.Text != "" && Environment.TickCount64 > messageUntil) message.Text = message.ToolTipText = "";
             bool heavy = engine.Loops.Contains("heavy");   // heavy base RPM, heavy volume, load gain: only for trucks with a heavy loop
-            foreach (var i in (int[])[8, 9, 11]) profileFields[i].box.Enabled = heavy;
+            heavyBase.Enabled = heavyVolume.Enabled = loadGain.Enabled = heavy;
         };
         timer.Start();
         BuildMenu();
@@ -358,6 +368,13 @@ sealed class MainForm : Form
         if (versionWarning.Visible != (text is not null)) { versionWarning.Visible = text is not null; ApplyMode(); }
     }
 
+    // Shows a result in the status line for 10 s; the tooltip has the full text if it's cut off.
+    void ShowMessage(string text)
+    {
+        message.Text = message.ToolTipText = text;
+        messageUntil = Environment.TickCount64 + 10_000;
+    }
+
     public void ToggleSound() => soundOn.Checked = !soundOn.Checked;
 
     static string TrimText(double t) => $"Volume {t:P0}";
@@ -393,8 +410,8 @@ sealed class MainForm : Form
         versionWarning.MaximumSize = new Size(leftW, 0);
         // Live details: tall enough for the longest realistic status line at this width, plus the group title.
         const string Longest = "international_scout_800 · engine on · 2600 RPM (value 0.887) · load 0.85 · camera outside, zoom 100%, 14.7 m, " +
-                               "pan -0.60, front/back +6.0 dB, engine 4.0 m ahead (default); orbit: 120 points, arc 115°, radius 14.7 m, " +
-                               "deviation 0.25 m · PAUSED · game muted · game volume 100% · audio buffer 200 ms, dropouts: 1234";
+                               "pan -0.60, front/back +6.0 dB, engine 4.0 m ahead (average), no truck position read" +
+                               " · PAUSED · game muted · game volume 100% · audio buffer 200 ms";
         int textH = TextRenderer.MeasureText(Longest, Font, new Size(leftW - 2 * 8 - 10, 0), TextFormatFlags.WordBreak).Height;
         live.Size = new Size(leftW, textH + 2 * 8 + 22);
     }
@@ -438,7 +455,7 @@ sealed class MainForm : Form
             .Max(c => (c.AutoSize ? c.GetPreferredSize(Size.Empty).Width : c.Width) + c.Margin.Horizontal);
         var benchSize = benchPanel.GetPreferredSize(Size.Empty);
         int h = (bench ? benchSize.Height + benchPanel.Margin.Vertical : Math.Max(ColumnHeight(left), on ? ColumnHeight(right) : 0))
-                + root.Padding.Vertical + 8 + menu.Height;
+                + root.Padding.Vertical + 8 + menu.Height + statusLine.Height;
         int w = (bench ? benchSize.Width + benchPanel.Margin.Horizontal : ColumnWidth(left) + (on ? ColumnWidth(right) + right.Margin.Horizontal : 0))
                 + root.Padding.Horizontal + 8;
         w = Math.Max(w, menu.GetPreferredSize(Size.Empty).Width);   // the mode switch must not get pushed into the overflow
@@ -452,6 +469,7 @@ sealed class MainForm : Form
     /// <summary>Shows whether the game file matches the boxes and enables "Apply changes" / "Restore" accordingly. Changes nothing.</summary>
     public void UpdateGameFileState()
     {
+        UpdateCranking();
         if (applying) return;
         var pak = Pak();
         if (pak is null)
@@ -462,11 +480,12 @@ sealed class MainForm : Form
         }
         var want = store.Settings.WantedMute;
         var current = patcher.Applied(pak);
+        bool same = patcher.Matches(pak, want, store.WantedStartDelays());
         bool running = GameReader.GameRunning;
-        applyBtn.Enabled = current != want && !running;
+        applyBtn.Enabled = !same && !running;
         restoreBtn.Enabled = current != GameMute.None && !running;
         string close = running ? " Close SnowRunner to apply." : "";
-        muteStatus.Text = current == want ? (want == GameMute.None ? "The game's sounds are untouched." : "✓ Applied to the game.")
+        muteStatus.Text = same ? (want == GameMute.None ? "The game's sounds are untouched." : "✓ Applied to the game.")
             : patcher.Overwritten(pak) ? "SnowRunner was updated or its files were checked: the game plays its own sounds again. Please press \"Apply changes\"." + close
             : "Settings not applied yet. Please press \"Apply changes\"." + close;
     }
@@ -476,12 +495,13 @@ sealed class MainForm : Form
         var pak = Pak();
         if (pak is null) return;
         var want = store.Settings.WantedMute;
+        var delays = store.WantedStartDelays();
         var answer = MessageBox.Show(this,
-            "This changes SnowRunner's game file initial.pak.\n\n" + ChangeList(patcher.Applied(pak), want) + "\n" +
+            "This changes SnowRunner's game file initial.pak.\n\n" + ChangeList(patcher.Applied(pak), want) + DelayList(delays) + "\n" +
             "A backup of the original is kept. \"Restore original game sounds\" or a Steam file check brings it back.\n\n" +
             "Modifying the game is not permitted by SnowRunner's licence agreement; you do this at your own responsibility and risk.\n\nApply now?",
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (answer == DialogResult.Yes) await Patch(pak, want);
+        if (answer == DialogResult.Yes) await Patch(pak, want, delays);
     }
 
     // What "Apply changes" does, per sound group: newly muted (and whether this app takes over) and given back to the game.
@@ -501,6 +521,10 @@ sealed class MainForm : Form
         return text;
     }
 
+    static string DelayList(SortedDictionary<string, double> delays) => delays.Count == 0 ? "" :
+        $"Engine start delay set for {delays.Count} truck{(delays.Count == 1 ? "" : "s")}:\n" +
+        string.Join('\n', delays.Take(8).Select(d => $"  • {d.Key}: {d.Value:0.0##} s")) + (delays.Count > 8 ? $"\n  • and {delays.Count - 8} more" : "") + "\n";
+
     async void RestoreClicked()
     {
         var pak = Pak();
@@ -513,30 +537,33 @@ sealed class MainForm : Form
         var s = store.Settings;
         s.ReplaceEngine = s.ReplaceStartStop = s.MuteRev = s.MuteAcc = false;
         store.SaveSettings();
-        await Patch(pak, GameMute.None);
+        await Patch(pak, GameMute.None, []);
     }
 
-    async Task Patch(string pak, GameMute want)
+    async Task Patch(string pak, GameMute want, SortedDictionary<string, double> delays)
     {
         if (GameReader.GameRunning) { MessageBox.Show(this, "Close SnowRunner first.", Text); UpdateGameFileState(); return; }
         applying = true;
         applyBtn.Enabled = restoreBtn.Enabled = false;
         muteStatus.Text = "Applying…";
-        try { await Task.Run(() => patcher.Apply(pak, want)); applying = false; UpdateGameFileState(); }
+        try { await Task.Run(() => patcher.Apply(pak, want, delays)); applying = false; UpdateGameFileState(); engine.ReloadLoops(); }
         catch (Exception e) { applying = false; UpdateGameFileState(); muteStatus.Text = "Not applied: " + e.Message; }
     }
 
     void ResetProfile()
     {
         if (engine.Truck is not { } truck) return;
-        if (MessageBox.Show(this, $"Set the sound values of {truck} back to defaults? Learned values (idle, max, engine position) stay.",
+        if (MessageBox.Show(this, $"Set the sound values of {truck} back to defaults? Learned values (idle, max) stay.",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         var p = engine.Profile;
         var d = store.DefaultProfile(truck);   // tested values shipped with the app for this truck, else the general defaults
-        (p.MaxRpm, p.IdleRpm, p.HiFrom, p.HiTo, p.BaseRpm, p.BaseHigh, p.BaseHeavy) = (d.MaxRpm, d.IdleRpm, d.HiFrom, d.HiTo, d.BaseRpm, d.BaseHigh, d.BaseHeavy);
-        (p.PitchOrig, p.PitchStr, p.HeavyVol, p.LoadGain, p.Smooth, p.UseHigh) = (d.PitchOrig, d.PitchStr, d.HeavyVol, d.LoadGain, d.Smooth, d.UseHigh);
+        (p.MaxRpm, p.IdleRpm, p.LowFade, p.HiFrom, p.HiTo, p.BaseLow, p.BaseHigh, p.BaseHeavy) = (d.MaxRpm, d.IdleRpm, d.LowFade, d.HiFrom, d.HiTo, d.BaseLow, d.BaseHigh, d.BaseHeavy);
+        (p.PitchStr, p.HeavyVol, p.LoadGain, p.Smooth, p.UseHigh) = (d.PitchStr, d.HeavyVol, d.LoadGain, d.Smooth, d.UseHigh);
+        p.EngineAfterCranking = null; p.StartDelay = null;   // follow the shipped defaults
+        if (DialTable.Has(truck)) p.VMax = d.VMax;
         engine.SaveProfile();
         FillProfile();
+        ShowMessage($"Profile of {truck} reset to defaults.");
     }
 
     // Each "Restore defaults" / "Reset truck profile" is only active while something in its area differs from the defaults.
@@ -550,9 +577,10 @@ sealed class MainForm : Form
         outsideDefaults.Enabled = !Same(s.ZoomAttenuationDb, d.ZoomAttenuationDb) || !Same(s.PanStrength, d.PanStrength) || !Same(s.DistanceEffect, d.DistanceEffect);
         var p = engine.Profile;
         resetProfileBtn.Enabled = engine.Truck is not null && truckDefaults is { } t &&
-            (!Same(p.MaxRpm, t.MaxRpm) || !Same(p.IdleRpm, t.IdleRpm) || !Same(p.HiFrom, t.HiFrom) || !Same(p.HiTo, t.HiTo) ||
-             !Same(p.BaseRpm, t.BaseRpm) || !Same(p.BaseHigh, t.BaseHigh) || !Same(p.HeavyBase, t.HeavyBase) || p.PitchOrig != t.PitchOrig || !Same(p.PitchStr, t.PitchStr) ||
-             !Same(p.HeavyVol, t.HeavyVol) || !Same(p.LoadGain, t.LoadGain) || !Same(p.Smooth, t.Smooth) || p.UseHigh != t.UseHigh);
+            (DialTable.Has(engine.Truck) && !Same(p.VMax, t.VMax) || !Same(p.MaxRpm, t.MaxRpm) || !Same(p.IdleRpm, t.IdleRpm) || !Same(p.LowFade, t.LowFade) || !Same(p.HiFrom, t.HiFrom) || !Same(p.HiTo, t.HiTo) ||
+             !Same(p.BaseLow, t.BaseLow) || !Same(p.BaseHigh, t.BaseHigh) || !Same(p.HeavyBase, t.HeavyBase) || !Same(p.PitchStr, t.PitchStr) ||
+             !Same(p.HeavyVol, t.HeavyVol) || !Same(p.LoadGain, t.LoadGain) || !Same(p.Smooth, t.Smooth) || p.UseHigh != t.UseHigh ||
+             (p.EngineAfterCranking is { } ac && ac != (t.EngineAfterCranking ?? false)) || (p.StartDelay is { } sd && !Same(sd, t.StartDelay ?? -1)));
     }
 
     // Basic view: volume, the replace/mute boxes and 3D effects. "Sound on" stays; the game file only changes with "Apply changes".
@@ -565,6 +593,7 @@ sealed class MainForm : Form
             (d.Trim, d.Effects3D, d.ReplaceEngine, d.ReplaceStartStop, d.MuteRev, d.MuteAcc);
         RefreshControls(s);
         UpdateGameFileState();
+        ShowMessage("Volume and boxes restored to defaults.");
     }
 
     void RestoreOutsideDefaults()
@@ -573,6 +602,7 @@ sealed class MainForm : Form
         var d = new AppSettings();
         (s.ZoomAttenuationDb, s.PanStrength, s.DistanceEffect) = (d.ZoomAttenuationDb, d.PanStrength, d.DistanceEffect);
         RefreshControls(s);
+        ShowMessage("Outside sound restored to defaults.");
     }
 
     void RefreshControls(AppSettings s)
@@ -594,9 +624,17 @@ sealed class MainForm : Form
         foreach (var (box, get, _) in profileFields) box.Value = Math.Clamp((decimal)get(p), box.Minimum, box.Maximum);
         useHigh.Checked = p.UseHigh;
         foreach (var b in highBoxes) b.Enabled = p.UseHigh;
-        calStatus.Text = $"Learned: idle {(p.CalIdle ? "✓" : "–")}, max {(p.CalMax ? "✓" : "–")}, " +
-                         $"engine position {(p.OrbitOffset is { } o ? $"✓ (orbit offset {o:+0.00;-0.00} m)" : "–")}";
+        afterCranking.Checked = engine.AfterCranking(p);
+        UpdateCranking();
+        calStatus.Text = $"Learned: idle {(p.CalIdle ? "✓" : "–")}, max {(DialTable.Has(engine.Truck) ? "from the dial" : p.CalMax ? "✓" : "–")}";
         filling = false;
+    }
+
+    // Both only matter while this app plays the start sound.
+    void UpdateCranking()
+    {
+        afterCranking.Enabled = store.Settings.ReplaceStartStop;
+        if (delayBox is not null) delayBox.Enabled = afterCranking.Enabled && afterCranking.Checked;
     }
 
     // Enables or disables everything in the profile section except the global auto-calibrate box.
@@ -610,7 +648,7 @@ sealed class MainForm : Form
         }
     }
 
-    void AddField(TableLayoutPanel t, string label, decimal min, decimal max, decimal step, int decimals, Func<Profile, double> get, Action<Profile, double> set, string tip)
+    NumericUpDown AddField(TableLayoutPanel t, string label, decimal min, decimal max, decimal step, int decimals, Func<Profile, double> get, Action<Profile, double> set, string tip)
     {
         var box = new NumericUpDown { Minimum = min, Maximum = max, Increment = step, DecimalPlaces = decimals, Width = 90 };
         box.ValueChanged += (_, _) =>
@@ -618,7 +656,7 @@ sealed class MainForm : Form
             if (filling) return;
             set(engine.Profile, (double)box.Value);
             engine.SaveProfile();
-            if (engine.Profile.BaseHeavy is null) SyncField(profileFields[8].box, engine.Profile.HeavyBase);   // heavy base follows low until set
+            if (engine.Profile.BaseHeavy is null) SyncField(heavyBase, engine.Profile.HeavyBase);   // heavy base follows low until set
         };
         var l = new Label { Text = label, AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
         t.Controls.Add(l);
@@ -626,6 +664,7 @@ sealed class MainForm : Form
         Tip(l, tip);
         Tip(box, tip);
         profileFields.Add((box, get, set));
+        return box;
     }
 
     void SyncField(NumericUpDown box, double v) { filling = true; box.Value = Math.Clamp((decimal)v, box.Minimum, box.Maximum); filling = false; }
@@ -645,19 +684,7 @@ sealed class MainForm : Form
         Tip(box, tip);
     }
 
-    // Hover text, wrapped to readable lines (WinForms tooltips don't wrap by themselves).
-    void Tip(Control c, string text)
-    {
-        var lines = new List<string>();
-        var line = "";
-        foreach (var word in text.Split(' '))
-        {
-            if (line.Length > 0 && line.Length + word.Length > 70) { lines.Add(line); line = ""; }
-            line = line.Length == 0 ? word : line + " " + word;
-        }
-        lines.Add(line);
-        tips.SetToolTip(c, string.Join('\n', lines));
-    }
+    void Tip(Control c, string text) => Tips.Set(tips, c, text);
 
     // Gray one-line explanation at the top of a section, on its own line.
     static void AddNote(FlowLayoutPanel p, string text)

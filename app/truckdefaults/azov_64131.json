@@ -1,6 +1,10 @@
 {
-  "hiFrom": 800,
-  "hiTo": 2000,
-  "baseHigh": 1400,
-  "pitchStr": 0.4
+  "pitchStr": 0.4,
+  "hiFrom": 610,
+  "hiTo": 1240,
+  "baseLow": 850,
+  "baseHigh": 1000,
+  "engineAfterCranking": true,
+  "startDelay": 0.6,
+  "baseHeavy": 950
 }

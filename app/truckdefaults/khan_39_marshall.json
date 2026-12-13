@@ -1,6 +1,6 @@
 {
-  "vMax": 1.0,
-  "maxRpm": 2500,
-  "hiFrom": 5000,
-  "hiTo": 5500
+  "engineAfterCranking": true,
+  "startDelay": 0.9,
+  "useHigh": false,
+  "lowFade": 250
 }

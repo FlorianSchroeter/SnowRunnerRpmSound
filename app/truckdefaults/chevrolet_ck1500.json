@@ -1,4 +1,6 @@
 {
+  "engineAfterCranking": true,
+  "startDelay": 0.8,
   "repairs": {
     "low": {
       "crc": 560127541,
@@ -2193,5 +2195,9 @@
       ]
     }
   },
-  "useHigh": false
+  "useHigh": false,
+  "lowFade": 300,
+  "baseLow": 800,
+  "maxRpm": 2550,
+  "baseHeavy": 1050
 }

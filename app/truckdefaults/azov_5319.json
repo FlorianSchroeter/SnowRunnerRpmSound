@@ -1,5 +1,4 @@
 {
-  "hiFrom": 1600,
-  "hiTo": 3000,
-  "baseHigh": 1100
+  "baseLow": 1600,
+  "baseHigh": 1525
 }

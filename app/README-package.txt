@@ -22,13 +22,15 @@ First start
 1. Unpack this folder anywhere and start SnowRunnerRpmSound.exe.
    Windows may warn ("unknown publisher", unsigned exe): "More info" -> "Run anyway".
 2. With SnowRunner closed: press "Apply changes". This mutes the game's own engine sounds in initial.pak (a backup is kept).
+   For trucks with "Engine after cranking" (truck profile) it also changes how long they crank in the game.
 3. Start SnowRunner and drive. Closing the window keeps the app in the tray; quit via the tray icon -> Exit.
    Optional: App -> "Start with Windows" starts it in the tray when you sign in.
 
 Per truck (once, optional but better)
-- Idle 3 s, then full throttle standing still 2 s (game window focused): calibrates the RPM range.
-- Outside view: park, circle the camera once around the truck: learns where the engine sits (panning).
-- Mode "Expert" -> truck profile: idle/max RPM as shown on the tachometer.
+- Idle 3 s (game window focused): learns the idle value.
+- Only if the truck profile doesn't say "max from the dial": full throttle standing still 2 s.
+  Some trucks rev low while parked: hold full throttle while driving instead.
+- Mode "Expert" -> truck profile: idle/max RPM as shown on the tachometer (already set for 101 trucks).
 
 Undo
 - "Restore original game sounds" in the app, or let Steam verify the game files.

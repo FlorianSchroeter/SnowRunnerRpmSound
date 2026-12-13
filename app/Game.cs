@@ -28,7 +28,7 @@ record GamePath(string Module, long Base, long[] Offsets)
 /// <summary>Camera and truck in world coordinates (meters): camera position and right axis, truck position and forward direction.</summary>
 readonly record struct Geometry(System.Numerics.Vector3 CamPos, System.Numerics.Vector3 CamRight, System.Numerics.Vector3 TruckPos, System.Numerics.Vector3 TruckFwd);
 
-/// <summary>Geo: null if unreadable this frame (the truck frame path reads an unrelated object now and then).</summary>
+/// <summary>Geo: null if unreadable this frame (e.g. while loading or in the map view).</summary>
 readonly record struct GameSample(bool Attached, bool Ok, float Value, float? Timer, float? Load, int? Camera, float? Zoom, Geometry? Geo, string? Truck, bool Focus, bool Silent);
 
 /// <summary>Read-only access to SnowRunner's memory; reattaches when the game restarts.</summary>
@@ -290,7 +290,7 @@ static class Steam
     }
 }
 
-/// <summary>Throttle input (controller right trigger or W); only used to recognize the calibration phases.</summary>
+/// <summary>Throttle input (controller right trigger or W): recognizes the calibration phases and throttle right after an engine start.</summary>
 static class Input
 {
     [StructLayout(LayoutKind.Sequential)]

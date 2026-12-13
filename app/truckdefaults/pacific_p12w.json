@@ -1,7 +1,10 @@
 {
-  "baseRpm": 1000,
-  "baseHigh": 1850,
+  "engineAfterCranking": true,
   "loadGain": 2,
-  "idleRpm": 750,
-  "maxRpm": 2250
+  "lowFade": 270,
+  "hiFrom": 1470,
+  "hiTo": 2020,
+  "baseLow": 1010,
+  "baseHigh": 1870,
+  "startDelay": 0.8
 }

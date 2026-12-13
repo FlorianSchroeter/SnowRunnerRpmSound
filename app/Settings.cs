@@ -1,22 +1,30 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace SnowRunnerRpmSound;
 
-/// <summary>Per-truck settings; same JSON keys as the RPM tester's profiles.</summary>
+/// <summary>Per-truck settings.</summary>
 sealed class Profile
 {
     public double VIdle { get; set; } = 0.150;
     public double VMax { get; set; } = 0.887;
+    /// <summary>A full-throttle value below this isn't the maximum: some trucks (Chevrolet CK1500: 0.36) rev low while parked; driving gives 0.8 and more.</summary>
+    public const double MinVMax = 0.7;
     public double MaxRpm { get; set; } = 2600;
     public double IdleRpm { get; set; } = 650;
+    /// <summary>RPM above idle over which the idle loop blends into low.</summary>
+    public double LowFade { get; set; } = 250;
     public double HiFrom { get; set; } = 1400;
     public double HiTo { get; set; } = 1900;
-    public double BaseRpm { get; set; } = 1200;
+    public double BaseLow { get; set; } = 1200;
     public double BaseHigh { get; set; } = 1800;
-    /// <summary>Base RPM of the heavy loop; null = same as <see cref="BaseRpm"/>.</summary>
+    /// <summary>Base RPM of the heavy loop; null = same as <see cref="BaseLow"/>.</summary>
     public double? BaseHeavy { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore] public double HeavyBase => BaseHeavy ?? BaseRpm;
-    public bool PitchOrig { get; set; } = true;
+    [System.Text.Json.Serialization.JsonIgnore] public double HeavyBase => BaseHeavy ?? BaseLow;
+    /// <summary>The start sound ends at the start delay and the loops play the game's start rev; null = shipped default, else off.</summary>
+    public bool? EngineAfterCranking { get; set; }
+    /// <summary>Seconds of cranking with <see cref="EngineAfterCranking"/>, written into the game file; null = shipped default, else the game's own.</summary>
+    public double? StartDelay { get; set; }
     /// <summary>Off: the "high" loop never plays, "low" covers the whole RPM range (for trucks whose high loop doesn't fit).</summary>
     public bool UseHigh { get; set; } = true;
     public double PitchStr { get; set; } = 0.5;
@@ -25,8 +33,6 @@ sealed class Profile
     public double Smooth { get; set; } = 40;
     public bool CalIdle { get; set; }
     public bool CalMax { get; set; }
-    /// <summary>Camera orbit center minus the truck position we read, along the truck's heading (m); learned by circling the parked truck.</summary>
-    public double? OrbitOffset { get; set; }
     /// <summary>Applies the shipped repair recipes to this truck's loops (where one exists).</summary>
     public bool RepairLoops { get; set; } = true;
 }
@@ -80,15 +86,68 @@ sealed class Store
     {
         Directory.CreateDirectory(ProfileDir);
         Settings = Read<AppSettings>(SettingsFile) ?? new();
+        CleanProfiles();
+    }
+
+    // null if an entry can't be read
+    static Profile? Overlay(Profile below, JsonObject own)
+    {
+        var all = JsonSerializer.SerializeToNode(below, Json)!.AsObject();
+        foreach (var (key, value) in own) all[key] = value?.DeepClone();
+        try { return all.Deserialize<Profile>(Json); }
+        catch (JsonException) { return null; }
+    }
+
+    // Removes entries this version doesn't know, e.g. settings an update dropped or renamed.
+    void CleanProfiles()
+    {
+        var known = JsonSerializer.SerializeToNode(new Profile(), Json)!.AsObject();
+        foreach (var file in Directory.GetFiles(ProfileDir, "*.json"))
+        {
+            if (Read<JsonObject>(file) is not { } json) continue;
+            var obsolete = json.Select(e => e.Key).Where(k => !known.ContainsKey(k)).ToList();
+            foreach (var k in obsolete) json.Remove(k);
+            if (obsolete.Count > 0) Write(file, json);
+        }
     }
 
     public void SaveSettings() => Write(SettingsFile, Settings);
 
-    /// <summary>The user's profile; a truck without one starts from its shipped defaults.</summary>
-    public Profile LoadProfile(string truck) => Read<Profile>(Path.Combine(ProfileDir, truck + ".json")) ?? DefaultProfile(truck);
+    /// <summary>The user's profile; entries it doesn't have come from the truck's shipped defaults.</summary>
+    public Profile LoadProfile(string truck)
+    {
+        var d = DefaultProfile(truck);
+        return Read<JsonObject>(Path.Combine(ProfileDir, truck + ".json")) is { } own ? Overlay(d, own) ?? d : d;
+    }
 
-    /// <summary>Tested values shipped with the app (truckdefaults\&lt;truck&gt;.json, only what differs), else the general defaults.</summary>
-    public Profile DefaultProfile(string truck) => Read<Profile>(Path.Combine(AppContext.BaseDirectory, "truckdefaults", truck + ".json")) ?? new();
+    /// <summary>Tested values shipped with the app (truckdefaults\&lt;truck&gt;.json, only what differs), on top of <see cref="DialTable.Defaults"/>.</summary>
+    public Profile DefaultProfile(string truck)
+    {
+        var d = DialTable.Defaults(truck);
+        return Read<JsonObject>(Path.Combine(AppContext.BaseDirectory, "truckdefaults", truck + ".json")) is { } shipped ? Overlay(d, shipped) ?? d : d;
+    }
+
+    SortedDictionary<string, double> lastDelays = [];
+
+    /// <summary>The start delays "Apply changes" should write: trucks with EngineAfterCranking and a delay of their own (profile, else shipped default).</summary>
+    public SortedDictionary<string, double> WantedStartDelays()
+    {
+        var res = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        if (!Settings.ReplaceStartStop) return res;
+        try
+        {
+            var trucks = new[] { Path.Combine(AppContext.BaseDirectory, "truckdefaults"), ProfileDir }.Where(Directory.Exists)
+                .SelectMany(d => Directory.GetFiles(d, "*.json")).Select(f => Path.GetFileNameWithoutExtension(f).ToLowerInvariant()).Distinct();
+            foreach (var truck in trucks)
+            {
+                var d = DefaultProfile(truck);
+                var p = Read<Profile>(Path.Combine(ProfileDir, truck + ".json")) ?? d;
+                if ((p.EngineAfterCranking ?? d.EngineAfterCranking) == true && (p.StartDelay ?? d.StartDelay) is { } s) res[truck] = Math.Clamp(s, 0.1, 5);
+            }
+        }
+        catch (IOException) { return lastDelays; }   // a profile is just being saved
+        return lastDelays = res;
+    }
 
     /// <summary>Shipped repair recipes per loop ("low", "heavy_2d", …) from truckdefaults\&lt;truck&gt;.json.</summary>
     public Dictionary<string, LoopRepair> Repairs(string truck)

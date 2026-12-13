@@ -15,6 +15,9 @@ sealed class Voice(Clip clip, bool loop, bool engineBus)
     public float Gain, Rate = 1, Pan;
     public double Pos = loop ? Random.Shared.NextDouble() * clip.Frames : 0;
     public bool Done;
+    /// <summary>Tick time from which a one-shot fades out; −1 = plays to its end.</summary>
+    public long FadeFrom = -1;
+    public int FadeMs = 250;
 }
 
 /// <summary>Mixes voices into stereo: engine loops through an engine envelope, everything through the master gain.</summary>
@@ -115,10 +118,7 @@ sealed unsafe class WaveOut : IDisposable
     readonly float[] mix = new float[Frames * 2];
     nint h;
     volatile bool stop;
-    volatile int dropouts;
 
-    /// <summary>How often the whole queue had been played before new audio arrived (audible as a crackle).</summary>
-    public int Dropouts => dropouts;
     public int BufferMs => Count * 10;
 
     public WaveOut(Action<float[], int> render, int bufferMs)
@@ -148,15 +148,8 @@ sealed unsafe class WaveOut : IDisposable
         finally { if (mmcss != 0) AvRevertMmThreadCharacteristics(mmcss); }
     }
 
-    bool QueueEmpty()
-    {
-        for (int i = 0; i < Count; i++) if ((Volatile.Read(ref hdrs[i].Flags) & WhdrDone) == 0) return false;
-        return true;
-    }
-
     void Run()
     {
-        bool started = false;
         while (!stop)
         {
             for (int i = 0; i < Count; i++)
@@ -165,8 +158,6 @@ sealed unsafe class WaveOut : IDisposable
                 render(mix, Frames);
                 var dst = (short*)hdrs[i].Data;
                 for (int k = 0; k < Frames * 2; k++) dst[k] = (short)(Math.Clamp(mix[k], -1f, 1f) * 32767);
-                if (started && QueueEmpty()) dropouts++;   // everything played already: this buffer comes too late
-                started = true;
                 hdrs[i].Flags &= ~(uint)WhdrDone;
                 waveOutWrite(h, &hdrs[i], sizeof(WaveHdr));
             }

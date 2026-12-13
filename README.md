@@ -9,10 +9,11 @@ Replaces SnowRunner's engine sound with one that follows the RPM needle. A small
 - Engine sound driven by the real RPM, load and throttle; start/stop sounds replaced too.
 - Cab and outside sounds, following the camera.
 - Outside the cab: panning, front/back distance and zoom, from the engine's real position.
-- Per-truck profiles with automatic calibration; tested settings shipped for some trucks.
+- Per-truck profiles; idle and max RPM of 101 trucks taken from their tachometer dials, automatic calibration for the rest; tested settings shipped for some trucks.
 - Repairs for engine loops with audible pitch drops (pitch flattened, drop cut out).
 - Follows the game's volume settings, pause menu and focus.
 - Test bench: play any truck's loops from sliders, without the game.
+- "Engine after cranking" per truck: ends a dull start sound when the engine catches and revs up with the engine loops instead.
 - Undo anytime: "Restore original game sounds", or let Steam verify the game files.
 
 ## Screenshots
@@ -37,9 +38,10 @@ Replaces SnowRunner's engine sound with one that follows the RPM needle. A small
 
 1. Start `SnowRunnerRpmSound.exe`.
 2. With SnowRunner closed, press **Apply changes**: mutes the game's own engine sounds in `initial.pak` (a backup is kept).
+   For trucks with "Engine after cranking" it also sets how long they crank in the game. Changed by default for CK1500, Khan and Scout 800; untick it in the truck profile to keep the game's timing.
 3. Play. Closing the window keeps the app in the tray.
 
-Per truck, once: idle 3 s, then full throttle standing still 2 s (calibrates the RPM range); outside view, circle the parked truck once with the camera (learns the engine position).
+Per truck, once: idle 3 s, then, only for trucks without known dial values, full throttle standing still 2 s (calibrates the RPM range; some trucks rev low while parked, hold full throttle while driving there).
 
 Settings, profiles and the `initial.pak` backup live in `%LOCALAPPDATA%\SnowRunnerRpmSound`.
 
