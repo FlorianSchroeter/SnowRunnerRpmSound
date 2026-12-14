@@ -1,5 +1,5 @@
-SnowRunner RPM Sound (test version)
-===================================
+SnowRunner RPM Sound
+====================
 
 DISCLAIMER - PLEASE READ
 - Unofficial fan project. Not affiliated with or endorsed by Saber Interactive or Focus Entertainment.
@@ -11,11 +11,14 @@ DISCLAIMER - PLEASE READ
   The authors are not liable for any damage or loss, including consequences for your game, saves or licence.
 - The app asks you to accept this once at first start.
 
-Replaces SnowRunner's engine sound with one that follows the RPM needle.
+Replaces SnowRunner's engine sound with one that follows the engine speed.
 Runs next to the game in the tray; reads the game's memory (read-only), changes nothing in the running game.
 
 Requirements
 - Windows, SnowRunner from Steam (current version). Epic/Game Pass versions very likely don't work.
+- Trucks from the base game and DLCs. Trucks added by mods aren't supported yet; untick "Sound on" while driving one.
+- Made for one running truck at a time. Co-op and several running trucks aren't tested yet; engines of other trucks
+  are probably silent, because the app mutes all trucks but only plays the one you drive.
 - .NET 10 Desktop Runtime (x64) or newer. If it's missing, Windows says so on start and offers the download.
 
 First start

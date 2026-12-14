@@ -122,7 +122,7 @@ sealed class MainForm : Form
         replaceStartStop = GameCheck("Replace start/stop sound", s.ReplaceStartStop, v => s.ReplaceStartStop = v);
         muteRev = GameCheck("Mute rev", s.MuteRev, v => s.MuteRev = v);
         muteAcc = GameCheck("Mute acc", s.MuteAcc, v => s.MuteAcc = v);
-        Tip(replaceEngine, "The game's engine sound is muted; this app plays an engine sound that follows the RPM needle.");
+        Tip(replaceEngine, "The game's engine sound is muted; this app plays an engine sound that follows the engine speed.");
         Tip(replaceStartStop, "The game's start and stop sounds are muted; this app plays them, with the same 3D effects as the engine.");
         Tip(muteAcc, "Mutes the game's short acceleration sounds. Nothing replaces them.");
         Tip(muteRev, "Mutes the game's short revving sounds. Nothing replaces them.");
