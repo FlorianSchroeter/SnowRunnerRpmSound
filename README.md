@@ -1,20 +1,33 @@
 # SnowRunner RPM Sound
 
-Replaces SnowRunner's engine sound with one that follows the RPM needle. A small Windows tray app next to the game: it reads the game's memory (read-only) and plays the truck's own engine loops by RPM, with optional 3D effects outside the cab.
+Replaces SnowRunner's engine sound with one that follows the engine speed. A small Windows tray app next to the game: it reads the game's memory (read-only) and plays the truck's own engine loops by RPM, with optional 3D effects outside the cab.
 
 > **Disclaimer.** Unofficial fan project, not affiliated with or endorsed by Saber Interactive or Focus Entertainment. SnowRunner's end user licence agreement (Focus Entertainment, Article 3) prohibits third-party software that interacts with the game, and modifying the game, without Focus Entertainment's prior written consent. Using this tool may breach the licence agreement, and Focus Entertainment may terminate your licence. You use it entirely at your own responsibility and risk; it is provided "as is", without warranty of any kind.
 
 ## Features
 
-- Engine sound driven by the real RPM, load and throttle; start/stop sounds replaced too.
-- Cab and outside sounds, following the camera.
+- Engine sound driven by engine speed, load and throttle; start/stop sounds replaced too.
+- Switches between the truck's cab and outside sounds with the camera view.
 - Outside the cab: panning, front/back distance and zoom, from the engine's real position.
-- Per-truck profiles; idle and max RPM of 101 trucks taken from their tachometer dials, automatic calibration for the rest; tested settings shipped for some trucks.
+- Per-truck profiles in RPM, with tested settings shipped for some trucks.
 - Repairs for engine loops with audible pitch drops (pitch flattened, drop cut out).
 - Follows the game's volume settings, pause menu and focus.
 - Test bench: play any truck's loops from sliders, without the game.
 - "Engine after cranking" per truck: ends a dull start sound when the engine catches and revs up with the engine loops instead.
 - Undo anytime: "Restore original game sounds", or let Steam verify the game files.
+
+## Planned features
+
+- 3D effects for the truck's other sounds too, such as horn, brakes, gearbox, turbo and wheels. So far only the engine and start/stop sounds have them.
+
+## Where the RPM comes from
+
+We found no real RPM in the game, only a value for the engine speed: about 0.15 at idle, 1.0 at full throttle and up to about 1.15 in spikes. The app turns it into an estimated RPM:
+
+- **101 trucks:** idle and max RPM are read off the truck's own tachometer dial.
+- **Other trucks:** the app learns the value range while you drive. Idle and max RPM start at general defaults; you can set them yourself from the needle.
+
+Standing still, the RPM is close to what the needle shows. While driving, the needle can show much less (seen on the Pacific P12W); the app doesn't follow it there. The sound would work with the raw value too, but "low loop at 1200 RPM" is much easier to tune than "low loop at 0.43".
 
 ## Screenshots
 
@@ -31,6 +44,8 @@ Replaces SnowRunner's engine sound with one that follows the RPM needle. A small
 ## Requirements
 
 - Windows, SnowRunner from Steam. Epic and Game Pass versions very likely don't work.
+- Trucks from the base game and DLCs. Trucks added by mods aren't supported yet; untick **Sound on** while driving one.
+- Made for one running truck at a time. Co-op and several running trucks aren't tested yet; engines of other trucks are probably silent, because the app mutes all trucks but only plays the one you drive.
 - .NET 10 Desktop Runtime (x64) or newer.
 - The memory paths fit one SnowRunner version (see `pointers/game_version.txt`). After a game update the app may need an update too; it says so.
 
