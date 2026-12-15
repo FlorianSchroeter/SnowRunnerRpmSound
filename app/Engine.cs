@@ -51,13 +51,13 @@ sealed class EngineController : IDisposable
         reader = new GameReader(pointerDir);
         version = new GameVersion(pointerDir);
         mixer = new Mixer();
-        Audio = new WaveOut(mixer.Render, store.Settings.AudioBufferMs);
+        Audio = new AudioOut(mixer.Render, store.Settings.AudioBufferMs);
         thread = new Thread(Loop) { IsBackground = true, Name = "game" };
         thread.Start();
     }
 
-    public WaveOut Audio { get; }
-    string AudioText => $"audio buffer {Audio.BufferMs} ms";
+    public AudioOut Audio { get; }
+    string AudioText => $"audio buffer {Audio.BufferMs} ms, {Audio.Dropouts} dropouts";
     public AppSettings Settings => store.Settings;
     public string? Truck { get; private set; }
     /// <summary>The game runs a truck that isn't in its own paks, e.g. from a mod.</summary>

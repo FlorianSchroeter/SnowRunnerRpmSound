@@ -411,7 +411,7 @@ sealed class MainForm : Form
         // Live details: tall enough for the longest realistic status line at this width, plus the group title.
         const string Longest = "international_scout_800 · engine on · 2600 RPM (value 0.887) · load 0.85 · camera outside, zoom 100%, 14.7 m, " +
                                "pan -0.60, front/back +6.0 dB, engine 4.0 m ahead (average), no truck position read" +
-                               " · PAUSED · game muted · game volume 100% · audio buffer 200 ms";
+                               " · PAUSED · game muted · game volume 100% · audio buffer 200 ms, 99999 dropouts";
         int textH = TextRenderer.MeasureText(Longest, Font, new Size(leftW - 2 * 8 - 10, 0), TextFormatFlags.WordBreak).Height;
         live.Size = new Size(leftW, textH + 2 * 8 + 22);
     }
