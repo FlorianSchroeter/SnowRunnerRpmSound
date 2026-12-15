@@ -30,10 +30,12 @@ sealed class MainForm : Form
     readonly Button restoreBtn = new() { Text = "Restore original game sounds", AutoSize = true, Margin = new Padding(3, 6, 3, 3), Enabled = false };
     readonly Button defaultsBtn = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
     readonly Button outsideDefaults = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
+    readonly Button othersDefaults = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
+    readonly GroupBox effectsBox = Group("3D effects");
     readonly Button resetProfileBtn = new() { Text = "Reset truck profile", AutoSize = true };
     readonly ToolTip tips = Tips.New();
     readonly List<Action> refresh = [];          // puts app settings back into the controls (after a reset)
-    readonly List<Label> settingLabels = [];     // outside-sound labels, sized to the longest text
+    readonly List<Label> settingLabels = [];     // labels of the 3D effects and other trucks settings, sized to the longest text
     readonly List<Control> leftRigid = [], rightRigid = [];   // elements that don't wrap and set each column's width
     readonly System.Windows.Forms.Timer timer = new() { Interval = 250 };
     readonly Action onTruckChanged;
@@ -161,21 +163,41 @@ sealed class MainForm : Form
         leftRigid.AddRange([boxes, buttons]);
 
 
-        // ---- Expert (right column) ----
-        var outside = Group("Outside sound (camera outside the cab)");
+        // ---- Expert: 3D effects (left column, under the boxes they belong to) ----
         var op = Flow();
-        AddNote(op, "How the replaced sounds behave when the camera is outside the cab. Only with \"3D effects\" ticked.");
+        AddNote(op, "How the replaced sounds of your truck follow the camera. Only with \"3D effects\" ticked.");
         Setting(op, "Quieter when zoomed out by (dB, 0 = off)", 0, 24, 1, 0, () => s.ZoomAttenuationDb, v => s.ZoomAttenuationDb = v,
             "How much quieter the replaced sounds get from fully zoomed in to fully zoomed out. 6 dB sounds about half as loud.");
-        Setting(op, "Panning strength (0 = off, 1 = full)", 0, 1, 0.1m, 1, () => s.PanStrength, v => s.PanStrength = v,
-            "How far the engine moves to the left or right when the camera is beside the truck. 0 keeps it centered.");
         Setting(op, "Front/back distance effect (0 = off, 1 = natural)", 0, 2, 0.1m, 1, () => s.DistanceEffect, v => s.DistanceEffect = v,
             "How much louder the engine is with the camera in front of the truck, and quieter behind it. 1 follows the real distances.");
+        Setting(op, "Panning strength (0 = off, 1 = full)", 0, 1, 0.1m, 1, () => s.PanStrength, v => s.PanStrength = v,
+            "How far the engine moves to the left or right when the camera is beside the truck. 0 keeps it centered.");
+        Setting(op, "Panning strength in the cab (0 = off, 1 = full)", 0, 1, 0.1m, 1, () => s.CabPan, v => s.CabPan = v,
+            "How far your engine moves to the left or right when you look around in the cab. The sound fills the cab, so less than outside.");
         outsideDefaults.Click += (_, _) => RestoreOutsideDefaults();
         op.Controls.Add(outsideDefaults);
-        Tip(outsideDefaults, "Sets the three values above back to defaults.");
-        outside.Controls.Add(op);
-        right.Controls.Add(outside);
+        Tip(outsideDefaults, "Sets the four values above back to defaults.");
+        effectsBox.Controls.Add(op);
+        left.Controls.Add(effectsBox);
+        leftRigid.Add(outsideDefaults);
+
+        // ---- Expert (right column) ----
+        var others = Group("Other trucks");
+        var ot = Flow();
+        AddNote(ot, "Engine sound of your other trucks while their engine runs, e.g. parked or winched.");
+        Setting(ot, "Volume (0 = off, 1 = like your truck)", 0, 2, 0.1m, 1, () => s.ParkedVolume, v => s.ParkedVolume = v,
+            "Loudness of the other trucks compared with your own at the same distance. 0 switches their sound off.");
+        Setting(ot, "Audible up to (m)", 20, 500, 10, 0, () => s.ParkedMaxDistance, v => s.ParkedMaxDistance = v,
+            "Distance from the camera at which they fade out completely. They get quieter with distance before that.");
+        Setting(ot, "Quieter in the cab by (dB)", 0, 24, 1, 0, () => -s.ParkedCabDb, v => s.ParkedCabDb = -v,
+            "How much quieter other trucks are while you're in a cab. 6 dB sounds about half as loud.");
+        Setting(ot, "Panning strength in the cab (0 = off, 1 = full)", 0, 1, 0.1m, 1, () => s.ParkedCabPan, v => s.ParkedCabPan = v,
+            "How far other trucks move to the left or right when you look around in the cab. Outside, they use the 3D effects' panning strength.");
+        othersDefaults.Click += (_, _) => RestoreOthersDefaults();
+        ot.Controls.Add(othersDefaults);
+        Tip(othersDefaults, "Sets the four values above back to defaults.");
+        others.Controls.Add(ot);
+        right.Controls.Add(others);
 
         var pp = new TableLayoutPanel { ColumnCount = 4, AutoSize = true };
         // Same order as on the test bench: RPM values on the left, the settings that go with them on the right.
@@ -245,7 +267,7 @@ sealed class MainForm : Form
         profileBox.Controls.Add(pf);
         profilePanel = pf;
         right.Controls.Add(profileBox);
-        rightRigid.AddRange([pp, actions, outsideDefaults]);
+        rightRigid.AddRange([pp, actions, othersDefaults]);
 
         onTruckChanged = () => { if (IsHandleCreated) BeginInvoke(FillProfile); };
         engine.TruckChanged += onTruckChanged;
@@ -314,7 +336,7 @@ sealed class MainForm : Form
         (Mode m, string text, string tip)[] modes =
         [
             (Mode.Bench, "Test bench", "Plays any truck's engine sounds from sliders instead of the game, to judge the loops and tune the sound settings. The game is ignored in this mode."),
-            (Mode.Expert, "Expert", "Adds live details, the outside-sound settings and the values of the truck you're driving."),
+            (Mode.Expert, "Expert", "Adds live details, the 3D effects, other trucks and the values of the truck you're driving."),
             (Mode.Basic, "Basic", "Sound, volume and which game sounds to replace."),
         ];
         foreach (var (m, text, tip) in modes)
@@ -402,7 +424,7 @@ sealed class MainForm : Form
         const int GroupChrome = 2 * 8 + 10;   // group padding plus border and inner margins
         static int Need(Control c) => c.GetPreferredSize(Size.Empty).Width + c.Margin.Horizontal;
         const int LiveMinWidth = 560;   // keeps the long live line at about three rows
-        int leftW = Math.Max(Math.Max(leftRigid.Skip(1).Max(Need) + GroupChrome, Need(leftRigid[0])), LiveMinWidth);   // [0] = volume row, outside any group
+        int leftW = Math.Max(Math.Max(Math.Max(leftRigid.Skip(1).Max(Need), labelW + 70 + 12) + GroupChrome, Need(leftRigid[0])), LiveMinWidth);   // [0] = volume row, outside any group
         int rightW = Math.Max(rightRigid.Max(Need), labelW + 70 + 12) + GroupChrome;
         Fit(left, leftW);
         Fit(right, rightW);
@@ -411,7 +433,7 @@ sealed class MainForm : Form
         // Live details: tall enough for the longest realistic status line at this width, plus the group title.
         const string Longest = "international_scout_800 · engine on · 2600 RPM (value 0.887) · load 0.85 · camera outside, zoom 100%, 14.7 m, " +
                                "pan -0.60, front/back +6.0 dB, engine 4.0 m ahead (average), no truck position read" +
-                               " · PAUSED · game muted · game volume 100% · audio buffer 200 ms, 99999 dropouts";
+                               " · PAUSED · game muted · game volume 100% · audio buffer 200 ms";
         int textH = TextRenderer.MeasureText(Longest, Font, new Size(leftW - 2 * 8 - 10, 0), TextFormatFlags.WordBreak).Height;
         live.Size = new Size(leftW, textH + 2 * 8 + 22);
     }
@@ -446,7 +468,7 @@ sealed class MainForm : Form
         bool bench = mode == Mode.Bench, on = mode == Mode.Expert;
         columns.Visible = !bench;
         benchPanel.Visible = bench;
-        right.Visible = live.Visible = on;
+        right.Visible = live.Visible = effectsBox.Visible = on;
         shortStatus.Visible = !on;
         if (!IsHandleCreated) return;   // sizes are only valid once the window exists; OnLoad calls this again
         static int ColumnHeight(FlowLayoutPanel p) => p.Controls.Cast<Control>().Where(c => c.Visible)
@@ -574,7 +596,8 @@ sealed class MainForm : Form
         static bool Same(double a, double b) => Math.Abs(a - b) < 1e-6;
         defaultsBtn.Enabled = !Same(s.Trim, d.Trim) || s.Effects3D != d.Effects3D || s.ReplaceEngine != d.ReplaceEngine ||
                               s.ReplaceStartStop != d.ReplaceStartStop || s.MuteRev != d.MuteRev || s.MuteAcc != d.MuteAcc;
-        outsideDefaults.Enabled = !Same(s.ZoomAttenuationDb, d.ZoomAttenuationDb) || !Same(s.PanStrength, d.PanStrength) || !Same(s.DistanceEffect, d.DistanceEffect);
+        outsideDefaults.Enabled = !Same(s.ZoomAttenuationDb, d.ZoomAttenuationDb) || !Same(s.PanStrength, d.PanStrength) || !Same(s.DistanceEffect, d.DistanceEffect) || !Same(s.CabPan, d.CabPan);
+        othersDefaults.Enabled = !Same(s.ParkedVolume, d.ParkedVolume) || !Same(s.ParkedMaxDistance, d.ParkedMaxDistance) || !Same(s.ParkedCabDb, d.ParkedCabDb) || !Same(s.ParkedCabPan, d.ParkedCabPan);
         var p = engine.Profile;
         resetProfileBtn.Enabled = engine.Truck is not null && truckDefaults is { } t &&
             (DialTable.Has(engine.Truck) && !Same(p.VMax, t.VMax) || !Same(p.MaxRpm, t.MaxRpm) || !Same(p.IdleRpm, t.IdleRpm) || !Same(p.LowFade, t.LowFade) || !Same(p.HiFrom, t.HiFrom) || !Same(p.HiTo, t.HiTo) ||
@@ -600,9 +623,18 @@ sealed class MainForm : Form
     {
         var s = store.Settings;
         var d = new AppSettings();
-        (s.ZoomAttenuationDb, s.PanStrength, s.DistanceEffect) = (d.ZoomAttenuationDb, d.PanStrength, d.DistanceEffect);
+        (s.ZoomAttenuationDb, s.PanStrength, s.DistanceEffect, s.CabPan) = (d.ZoomAttenuationDb, d.PanStrength, d.DistanceEffect, d.CabPan);
         RefreshControls(s);
-        ShowMessage("Outside sound restored to defaults.");
+        ShowMessage("3D effects restored to defaults.");
+    }
+
+    void RestoreOthersDefaults()
+    {
+        var s = store.Settings;
+        var d = new AppSettings();
+        (s.ParkedVolume, s.ParkedMaxDistance, s.ParkedCabDb, s.ParkedCabPan) = (d.ParkedVolume, d.ParkedMaxDistance, d.ParkedCabDb, d.ParkedCabPan);
+        RefreshControls(s);
+        ShowMessage("Other trucks restored to defaults.");
     }
 
     void RefreshControls(AppSettings s)
@@ -674,7 +706,7 @@ sealed class MainForm : Form
         var box = new NumericUpDown { Minimum = min, Maximum = max, Increment = step, DecimalPlaces = decimals, Width = 70, Value = Math.Clamp((decimal)get(), min, max) };
         box.ValueChanged += (_, _) => { if (filling) return; set((double)box.Value); store.SaveSettings(); };
         refresh.Add(() => box.Value = Math.Clamp((decimal)get(), min, max));
-        // Same label width for all three (set in FitColumns), so the input boxes line up in one column.
+        // Same label width for all of them (set in FitColumns), so the input boxes line up in one column.
         var l = new Label { AutoSize = false, Text = label, Size = new Size(360, box.PreferredHeight), TextAlign = ContentAlignment.MiddleLeft };
         settingLabels.Add(l);
         p.Controls.Add(l);

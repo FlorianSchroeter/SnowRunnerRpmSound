@@ -6,8 +6,6 @@ namespace SnowRunnerRpmSound;
 /// </summary>
 sealed class EngineController : IDisposable
 {
-    static readonly string[] Anchors = ["idle", "low", "high", "heavy"];
-
     readonly GameReader reader;
     readonly GameVolume volume = new();
     readonly Mixer mixer;
@@ -16,9 +14,12 @@ sealed class EngineController : IDisposable
     readonly Thread thread;
     volatile bool stop;
 
-    // Loops per anchor: outside and cab variant (either may be missing). Swapped as a whole on truck switch.
-    volatile Dictionary<string, (Voice? outside, Voice? cab)> loops = [];
-    volatile TruckSoundSet? sounds;
+    // The driven truck's loops, swapped as a whole on truck switch; its engine envelope stays.
+    volatile TruckLoops? truckLoops;
+    EngineBus engineBus = new();                         // replaced when loops are handed over to or from a parked truck
+    (TruckLoops loops, EngineBus bus)? handover;         // a parked truck's playing loops, for the truck just got into
+    readonly ParkedTrucks parked;
+    TruckSoundSet? sounds => truckLoops?.Sounds;
     string? loadingTruck;
 
     bool running, cranking;
@@ -42,6 +43,7 @@ sealed class EngineController : IDisposable
     string? exeChecked;
     bool exeTested = true, signalSeen;
     string exeVersion = "", exeHash = "";
+    long truckId;           // object of the driven truck, to notice a switch at once
     long noSignalFocused;   // ms without a truck signal while the game window had focus (current game session)
 
     public EngineController(Store store, string pointerDir, Func<string?> originalPak)
@@ -51,13 +53,14 @@ sealed class EngineController : IDisposable
         reader = new GameReader(pointerDir);
         version = new GameVersion(pointerDir);
         mixer = new Mixer();
+        parked = new ParkedTrucks(mixer, store, () => reader.PaksDir, originalPak);
         Audio = new AudioOut(mixer.Render, store.Settings.AudioBufferMs);
         thread = new Thread(Loop) { IsBackground = true, Name = "game" };
         thread.Start();
     }
 
     public AudioOut Audio { get; }
-    string AudioText => $"audio buffer {Audio.BufferMs} ms, {Audio.Dropouts} dropouts";
+    string AudioText => $"audio buffer {Audio.BufferMs} ms";
     public AppSettings Settings => store.Settings;
     public string? Truck { get; private set; }
     /// <summary>The game runs a truck that isn't in its own paks, e.g. from a mod.</summary>
@@ -117,11 +120,12 @@ sealed class EngineController : IDisposable
     public List<(string name, float gain, float rate)> LoopInfo()
     {
         var res = new List<(string, float, float)>();
-        var ls = loops;
-        float env = mixer.EngineTarget;
-        foreach (var a in Anchors)
+        var ls = truckLoops?.Loops;
+        float env = engineBus.Target;
+        foreach (var a in TruckLoops.Anchors)
         {
-            ls.TryGetValue(a, out var pr);
+            (Voice? outside, Voice? cab) pr = default;
+            ls?.TryGetValue(a, out pr);
             res.Add((a, pr.outside is { } o ? o.Gain * env : -1, pr.outside?.Rate ?? 0));
             res.Add((a + " (cab)", pr.cab is { } c ? c.Gain * env : -1, pr.cab?.Rate ?? 0));
         }
@@ -148,6 +152,7 @@ sealed class EngineController : IDisposable
             prevTimer = null; cranking = false;
             // Signal gone (garage, loading, menu): the game cuts its engine sound at once, so do we after a short glitch guard.
             if ((running || cancelStopAt >= 0) && now - lastSignal > 150) Stop(cut: true);
+            parked.Clear();
             foreach (var sv in shotVoices) if (sv.FadeFrom >= 0) sv.TargetGain = 0;
             ApplyMaster(s, m, paused: false);
             Status = ShortStatus = !m.Attached ? "Waiting for SnowRunner…" : "Game found, no truck signal (menu, loading, garage)";
@@ -159,6 +164,25 @@ sealed class EngineController : IDisposable
         {
             UnknownTruck = m.UnknownPart is not null;
             if (UnknownTruck) DropTruck();   // the game plays its own sound for it, so the app stays silent
+        }
+        if (m.TruckId != truckId)
+        {
+            // Truck switch: the new truck's values arrive before its name, so end the old engine silently (no stop sound).
+            if (truckId != 0)
+            {
+                // Left running: its loops play on as a parked truck.
+                if (running && !cranking && truckLoops is { } left && loadingTruck is null && s.ReplaceEngine && s.ParkedVolume > 0)
+                {
+                    parked.Adopt(truckId, left, Profile, engineBus, rpm, now);
+                    engineBus = new();
+                    truckLoops = null;
+                    Truck = null;   // loads (or takes over) the new truck's loops even if it's the same model
+                }
+                Stop(cut: true); prevTimer = null; cranking = false;
+                // Got into a truck that plays as a parked truck: its loops carry on as the driven truck's.
+                if (m.Truck is { } nt && parked.TryTake(m.TruckId, nt) is { } h) { handover = h; Truck = null; }
+            }
+            truckId = m.TruckId;
         }
         if (m.Truck is not null && m.Truck != Truck && m.Truck != loadingTruck) SwitchTruck(m.Truck);
 
@@ -177,7 +201,7 @@ sealed class EngineController : IDisposable
         // Outside view: engine position relative to the orbiting camera gives panning and a front/back distance change.
         if (m.Geo is { } gm) geo = gm;   // keeps the last good reading over odd frames
         double panTarget = 0, distTarget = 1;
-        if (outside && geo is { } g && sounds is { } snd)
+        if (geo is { } g && sounds is { } snd)
         {
             var fwd = System.Numerics.Vector3.Normalize(new(g.TruckFwd.X, 0, g.TruckFwd.Z));
             var side = new System.Numerics.Vector3(-fwd.Z, 0, fwd.X);
@@ -187,15 +211,25 @@ sealed class EngineController : IDisposable
             // Full 3D: with the camera tilted above the truck, engine and orbit center end up almost equally far away.
             var toEngine = engine - g.CamPos;
             float de = Math.Max(0.5f, toEngine.Length());
-            camDist = (center - g.CamPos).Length();
-            if (s.Effects3D)
+            float across = Math.Clamp(System.Numerics.Vector3.Dot(toEngine / de, g.CamRight), -1, 1);
+            if (!outside) { if (s.Effects3D) panTarget = across * s.CabPan; }   // cab: only panning, while looking around
+            else
             {
-                panTarget = Math.Clamp(System.Numerics.Vector3.Dot(toEngine / de, g.CamRight), -1, 1) * s.PanStrength;
-                distTarget = Math.Clamp(Math.Pow(camDist / de, s.DistanceEffect), 0.5, 2);
+                camDist = (center - g.CamPos).Length();
+                if (s.Effects3D)
+                {
+                    panTarget = across * s.PanStrength;
+                    distTarget = Math.Clamp(Math.Pow(camDist / de, s.DistanceEffect), 0.5, 2);
+                }
             }
         }
         pan += (panTarget - pan) * 0.3;
         distGain += (distTarget - distGain) * 0.3;
+
+        // Other trucks with their engine running, heard from the camera.
+        if (!s.ReplaceEngine || s.ParkedVolume <= 0) parked.Clear();
+        else if (m.Others is { } others && geo is { } lg)
+            parked.Update(others, lg.CamPos, lg.CamRight, cabMix, s, now, m.WinchedTo, running ? Math.Clamp((rpm - p.IdleRpm) / Math.Max(1, p.MaxRpm - p.IdleRpm), 0, 1) : null);
 
         // Start/stop one-shots sit at the engine too: same panning and distance as the outside loops.
         shotVoices.RemoveAll(x => x.Done);
@@ -209,7 +243,7 @@ sealed class EngineController : IDisposable
         // Engine on/off: the timer resets to 0 on start press, when running and on stop press; it counts up while running, down otherwise.
         bool quiet = !s.ReplaceStartStop;
         float v = m.Value;
-        bool haveLoops = loops.Count > 0;
+        bool haveLoops = truckLoops is not null;
         if (m.Timer is { } tm)
         {
             if (prevTimer is { } prev && Math.Abs(tm) < 0.1 && Math.Abs(prev) > 0.12)
@@ -230,8 +264,9 @@ sealed class EngineController : IDisposable
         }
         if (cancelStopAt >= 0 && now >= cancelStopAt) { cancelStopAt = -1; EndStartSound(); PlayStop(); }
         if (running) FollowStart(m, p, now);
-        if (!s.ReplaceEngine) mixer.EngineTarget = 0;   // engine left to the game
-        else if (running && loopsAt < 0) mixer.EngineTarget = 1;   // e.g. switched back on while running
+        if (!s.ReplaceEngine) engineBus.Target = 0;   // engine left to the game
+        else if (running && loopsAt < 0) engineBus.Target = 1;   // e.g. switched back on while running
+        else if (!running) engineBus.Target = 0;   // e.g. loops handed over from a parked truck that just went off
 
         if (!running && m.Timer is not null)
         {
@@ -257,8 +292,16 @@ sealed class EngineController : IDisposable
         ShortStatus = $"{Truck ?? "unknown truck"} · {(running ? $"engine on · {rpm:F0} RPM" : "engine off")}" +
                       (paused ? " · paused" : "") + (m.Silent ? " · game in background" : "");
         Status = $"{Truck ?? "unknown truck"} · {(running ? "engine on" : "engine off")} · {rpm:F0} RPM (value {v:F3}) · load {m.Load ?? 0:F2}" +
-                 $" · camera {(m.Camera == s.CabValue ? "cab" : $"outside, zoom {zoomFrac:P0}, {camDist:F1} m, pan {pan:+0.00;-0.00}, front/back {20 * Math.Log10(distGain):+0.0;-0.0} dB, engine {EngineTable.Ahead(Truck).Engine - EngineTable.Ahead(Truck).Center:F1} m ahead{(EngineTable.Has(Truck) ? "" : " (average)")}{(m.Geo is null ? ", no truck position read" : "")}")}{(paused ? " · PAUSED" : "")}{(m.Silent ? " · game muted" : "")}" +
-                 $" · game volume {volume.Master * volume.Truck:P0} · {AudioText}";
+                 $" · camera {(m.Camera == s.CabValue ? $"cab, pan {pan:+0.00;-0.00}" : $"outside, zoom {zoomFrac:P0}, {camDist:F1} m, pan {pan:+0.00;-0.00}, front/back {20 * Math.Log10(distGain):+0.0;-0.0} dB, engine {EngineTable.Ahead(Truck).Engine - EngineTable.Ahead(Truck).Center:F1} m ahead{(EngineTable.Has(Truck) ? "" : " (average)")}{(m.Geo is null ? ", no truck position read" : "")}")}{(paused ? " · PAUSED" : "")}{(m.Silent ? " · game muted" : "")}" +
+                 $" · game volume {volume.Master * volume.Truck:P0} · {AudioText}{OthersText(m)}";
+    }
+
+    // Live details: the other known trucks on the map, the running ones with their distance.
+    string OthersText(GameSample m)
+    {
+        if (m.Others is not { } o) return "";
+        var run = o.Where(x => x.Running).Select(x => (x.Truck, d: geo is { } g ? System.Numerics.Vector3.Distance(g.CamPos, x.Pos) : float.NaN, gain: parked.GainOf(x.Id))).OrderBy(x => x.d).ToList();
+        return $" · other trucks: {o.Count}, running: {(run.Count == 0 ? "none" : string.Join(", ", run.Select(x => $"{x.Truck} {x.d:F0} m" + (x.gain is { } gn ? $" ({20 * Math.Log10(Math.Max(gn, 1e-4)):F0} dB)" : ""))))}";
     }
 
     // A different SnowRunner.exe than the tested one is "untested"; if it also never gives a truck signal for 2 min of focused play,
@@ -282,7 +325,7 @@ sealed class EngineController : IDisposable
 
     void BenchTick(BenchState b, long now)
     {
-        if (!inBench) { inBench = true; prevTimer = null; cranking = false; DropTruck(); }
+        if (!inBench) { inBench = true; prevTimer = null; cranking = false; DropTruck(); parked.Clear(); }
         var s = Settings;
         var p = Profile;
         mixer.SmoothTc = (float)Math.Max(0.005, p.Smooth / 1000 / 3);
@@ -349,8 +392,8 @@ sealed class EngineController : IDisposable
     {
         Stop(cut: true);
         Truck = loadingTruck = null;
-        loops = [];
-        mixer.SetLoops([]);
+        truckLoops = null;
+        mixer.SetLoops(engineBus, []);
         TruckChanged?.Invoke();
     }
 
@@ -360,37 +403,25 @@ sealed class EngineController : IDisposable
         mixer.MasterTarget = mute ? 0 : (float)(s.Trim * volume.Master * volume.Truck);
     }
 
-    static double ValueToRpm(double v, Profile p) =>
+    internal static double ValueToRpm(double v, Profile p) =>
         v < p.VIdle ? p.IdleRpm * v / p.VIdle : p.IdleRpm + (v - p.VIdle) / (p.VMax - p.VIdle) * (p.MaxRpm - p.IdleRpm);
 
     // Original loops: idle → low by RPM, low → high by RPM, heavy by load; pitched by RPM; cab/outside variants crossfaded.
     void SetTargets(Profile p)
     {
-        static double Clamp(double x) => Math.Clamp(x, 0, 1);
-        double toLow = Clamp((rpm - p.IdleRpm) / Math.Max(1, p.LowFade)), toHigh = p.UseHigh ? Clamp((rpm - p.HiFrom) / Math.Max(1, p.HiTo - p.HiFrom)) : 0;
-        double run = Math.Sin(toLow * Math.PI / 2);
-        double Rate(double reference) => Math.Pow(rpm / reference, p.PitchStr);
-        var ls = loops;
-        void Set(string k, double gain, double reference)
+        Func<string, double, double>? adjust = solo is null && (matchA is null || matchB is null) ? null : (k, gain) =>
         {
-            if (!ls.TryGetValue(k, out var pair)) return;
             if (solo is not null) gain = k != solo ? 0 : soloFull ? 1 : gain;
             if (matchA is not null && matchB is not null) gain = (k == matchA || k == matchB) && (matchTogether || k == MatchPlaying) ? 1 : 0;
-            double c = pair.cab is not null && pair.outside is not null ? cabMix : pair.cab is not null ? 1 : 0;
-            float r = (float)Rate(reference);
-            if (pair.outside is { } o) { o.TargetGain = (float)(Clamp(gain) * Math.Cos(c * Math.PI / 2) * zoomGain * distGain); o.TargetRate = r; o.TargetPan = (float)pan; }
-            if (pair.cab is { } cv) { cv.TargetGain = (float)(Clamp(gain) * Math.Sin(c * Math.PI / 2)); cv.TargetRate = r; }
-        }
-        Set("idle", Math.Cos(toLow * Math.PI / 2), p.IdleRpm);
-        Set("low", run * Math.Cos(toHigh * Math.PI / 2), p.BaseLow);
-        Set("high", run * Math.Sin(toHigh * Math.PI / 2), p.BaseHigh);
-        Set("heavy", run * p.HeavyVol * loadLevel, p.HeavyBase);
+            return gain;
+        };
+        truckLoops?.SetTargets(p, rpm, loadLevel, cabMix, zoomGain * distGain, pan, adjust);
     }
 
     // Pressed: a real engine start with its start sound (played by the game if quiet); else the loops come in at once.
     void Start(bool quiet, bool pressed = false)
     {
-        if (running || loops.Count == 0) return;
+        if (running || truckLoops is null) return;
         if (cancelStopAt >= 0) { cancelStopAt = -1; EndStartSound(); }   // restarted before the cancelled start was over
         startedAt = loopsAt = Environment.TickCount64;
         if (pressed && sounds is { } set)
@@ -407,7 +438,7 @@ sealed class EngineController : IDisposable
             if (afterCranking) { loopsAt = long.MaxValue; holdIdle = false; }   // in as soon as the engine runs
         }
         revTop = 0;
-        mixer.EngineTc = 0.2f;
+        engineBus.Tc = 0.4f;   // loops fade in where the start sound reaches idle (95 % after 1.2 s)
         running = true;
     }
 
@@ -419,8 +450,8 @@ sealed class EngineController : IDisposable
         if (!quiet) PlayStop();
         loopsAt = runsAt = glideFrom = -1;
         holdIdle = afterCranking = revving = false;
-        mixer.EngineTc = cut ? 0.02f : 0.15f;
-        mixer.EngineTarget = 0;
+        engineBus.Tc = cut ? 0.02f : 0.15f;
+        engineBus.Target = 0;
         running = false;
     }
 
@@ -463,7 +494,7 @@ sealed class EngineController : IDisposable
         Stop();
     }
 
-    void LoopsIn(long now) { loopsAt = now; mixer.EngineTc = 0.1f; }
+    void LoopsIn(long now) { loopsAt = now; engineBus.Tc = 0.1f; }
 
     // Engine after cranking: the start sound ends once low has taken over, or the loops have been playing for a moment.
     void CheckStartSound(Profile p, long now)
@@ -510,7 +541,7 @@ sealed class EngineController : IDisposable
             if (loopsAt > now) LoopsIn(now);
         }
         if (holdIdle && (throttle || revOver)) { holdIdle = false; Glide(now); }
-        if (loopsAt >= 0 && now >= loopsAt) { loopsAt = -1; mixer.EngineTarget = 1; }
+        if (loopsAt >= 0 && now >= loopsAt) { loopsAt = -1; engineBus.Target = 1; }
     }
 
     // Idle RPM while held, then a short glide to the real RPM.
@@ -530,7 +561,7 @@ sealed class EngineController : IDisposable
     Voice PlayShot(Clip clip)
     {
         float g = (float)(cabMix < 0.5 ? zoomGain * distGain : 1);
-        var v = new Voice(clip, false, false) { TargetGain = g, Gain = g, TargetPan = (float)pan, Pan = (float)pan };
+        var v = new Voice(clip, false, null) { TargetGain = g, Gain = g, TargetPan = (float)pan, Pan = (float)pan };
         shotVoices.Add(v);
         mixer.Add(v);
         return v;
@@ -544,48 +575,39 @@ sealed class EngineController : IDisposable
         Profile = store.LoadProfile(truck);
         calHist.Clear();
         geo = null;   // not the previous truck's position
-        loops = [];
-        mixer.SetLoops([]);
+        truckLoops = null;
+        mixer.SetLoops(engineBus, []);
+        if (handover is { } h && h.loops.Truck == truck)
+        {
+            engineBus = h.bus;
+            truckLoops = h.loops;
+            loadingTruck = null;
+        }
+        handover = null;
         TruckChanged?.Invoke();
-        LoadLoops(truck);
+        if (truckLoops is null) LoadLoops(truck);
     }
 
     /// <summary>Loads the truck's loops again (e.g. after toggling repairs) without stopping the engine.</summary>
     public void ReloadLoops() { if (Truck is { } t && loadingTruck is null) { loadingTruck = t; LoadLoops(t); } }
 
     /// <summary>Loops of the current truck that play repaired.</summary>
-    public IReadOnlySet<string> RepairedLoops { get; private set; } = new HashSet<string>();
+    public IReadOnlySet<string> RepairedLoops => truckLoops?.Repaired ?? new HashSet<string>();
     /// <summary>Loop anchors the current truck has (idle, low, high, heavy).</summary>
-    public IReadOnlyCollection<string> Loops => loops.Keys;
+    public IReadOnlyCollection<string> Loops => (IReadOnlyCollection<string>?)truckLoops?.Loops.Keys ?? [];
 
     void LoadLoops(string truck)
     {
         var paks = reader.PaksDir ?? Steam.FindPaksDir();   // the test bench also works without the game
         if (paks is null) return;
         bool repair = Profile.RepairLoops;
+        var bus = engineBus;
         Task.Run(() =>
         {
-            var set = Paks.LoadSounds(paks, truck, originalPak());
-            var repaired = new HashSet<string>();
-            if (repair)
-                foreach (var (k, r) in store.Repairs(truck))
-                    if (set.Loops.TryGetValue(k, out var clip) && set.LoopCrc.GetValueOrDefault(k) == r.Crc)   // only the exact file it was made for
-                    {
-                        set.Loops[k] = LoopRepairs.Apply(clip, r);
-                        repaired.Add(k);
-                    }
-            if (loadingTruck != truck) return;   // switched again meanwhile
-            RepairedLoops = repaired;
-            var dict = new Dictionary<string, (Voice?, Voice?)>();
-            foreach (var a in Anchors)
-            {
-                Voice? o = set.Loops.TryGetValue(a, out var co) ? new Voice(co, true, true) : null;
-                Voice? c = set.Loops.TryGetValue(a + "_2d", out var cc) ? new Voice(cc, true, true) : null;
-                if (o is not null || c is not null) dict[a] = (o, c);
-            }
-            sounds = set;
-            mixer.SetLoops(dict.Values.SelectMany(x => new[] { x.Item1, x.Item2 }).OfType<Voice>());
-            loops = dict;
+            var tl = TruckLoops.Load(paks, truck, originalPak(), repair ? store.Repairs(truck) : null, bus);
+            if (loadingTruck != truck || bus != engineBus) return;   // switched again meanwhile
+            mixer.SetLoops(bus, tl.Voices);
+            truckLoops = tl;
             loadingTruck = null;
             TruckChanged?.Invoke();   // shows the game's start delay, known only now
         });

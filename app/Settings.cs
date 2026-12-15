@@ -67,8 +67,18 @@ sealed class AppSettings
     public double ZoomAttenuationDb { get; set; } = 6;
     /// <summary>Outside view: how far the engine pans left/right (0 = off, 1 = full).</summary>
     public double PanStrength { get; set; } = 0.6;
+    /// <summary>Cab view: how far the own engine pans while looking around (0 = off, 1 = full).</summary>
+    public double CabPan { get; set; } = 0.2;
+    /// <summary>Cab view: how far other trucks pan.</summary>
+    public double ParkedCabPan { get; set; } = 0.4;
     /// <summary>Outside view: front/back distance effect (0 = off, 1 = 6 dB per distance doubling).</summary>
     public double DistanceEffect { get; set; } = 1;
+    /// <summary>Engine sound of the other trucks with their engine running, quieter with distance.</summary>
+    public double ParkedVolume { get; set; } = 1;
+    /// <summary>Other trucks are heard up to this distance in m, fading out over the last 30 %.</summary>
+    public double ParkedMaxDistance { get; set; } = 150;
+    /// <summary>Other trucks in cab view: volume change in dB.</summary>
+    public double ParkedCabDb { get; set; } = -8;
     public double ZoomIn { get; set; } = 1.2868;
     public double ZoomOut { get; set; } = 1.3581;
 }

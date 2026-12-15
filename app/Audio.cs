@@ -2,11 +2,22 @@ using System.Runtime.InteropServices;
 
 namespace SnowRunnerRpmSound;
 
+/// <summary>A truck's engine envelope: its loops fade in and out together (engine on/off), at the time constant Tc in seconds.</summary>
+sealed class EngineBus
+{
+    public volatile float Target;
+    public volatile float Tc = 0.15f;
+    internal float Level;
+    internal float[] Env = [];
+}
+
 /// <summary>A playing sound. Targets are set by the engine model; the mixer glides gain and rate towards them per sample.</summary>
-sealed class Voice(Clip clip, bool loop, bool engineBus)
+sealed class Voice(Clip clip, bool loop, EngineBus? bus)
 {
     public readonly Clip Clip = clip;
-    public readonly bool Loop = loop, EngineBus = engineBus;
+    public readonly bool Loop = loop;
+    /// <summary>The engine envelope this voice plays through; null = only the master gain.</summary>
+    public readonly EngineBus? Bus = bus;
     public readonly double Step = (double)clip.Rate / AudioOut.Rate;
     public volatile float TargetGain;
     public volatile float TargetRate = 1;
@@ -20,39 +31,41 @@ sealed class Voice(Clip clip, bool loop, bool engineBus)
     public int FadeMs = 250;
 }
 
-/// <summary>Mixes voices into stereo: engine loops through an engine envelope, everything through the master gain.</summary>
+/// <summary>Mixes voices into stereo: engine loops through their truck's engine envelope, everything through the master gain.</summary>
 sealed class Mixer
 {
     readonly Lock gate = new();
     Voice[] voices = [];
-    float master, engine;
-    float[] envE = [], envM = [];
+    float master;
+    float[] envM = [];
+    readonly List<EngineBus> buses = [];
 
     public volatile float MasterTarget;
-    public volatile float EngineTarget;
-    public volatile float EngineTc = 0.15f;
     public volatile float SmoothTc = 0.013f;
 
     public void Add(Voice v) { lock (gate) voices = [.. voices, v]; }
 
-    /// <summary>Replaces all looping voices (truck switch); one-shots keep playing.</summary>
-    public void SetLoops(IEnumerable<Voice> loops) { lock (gate) voices = [.. voices.Where(v => !v.Loop), .. loops]; }
+    /// <summary>Replaces the looping voices of one truck's envelope (truck switch, reload); other voices keep playing.</summary>
+    public void SetLoops(EngineBus bus, IEnumerable<Voice> loops) { lock (gate) voices = [.. voices.Where(v => !v.Loop || v.Bus != bus), .. loops]; }
 
     public void Render(float[] buf, int frames)
     {
         Array.Clear(buf, 0, frames * 2);
-        if (envE.Length < frames) { envE = new float[frames]; envM = new float[frames]; }
+        if (envM.Length < frames) envM = new float[frames];
         float rate = AudioOut.Rate;
-        float aE = 1 - MathF.Exp(-1 / (EngineTc * rate)), aM = 1 - MathF.Exp(-1 / (0.05f * rate)), aS = 1 - MathF.Exp(-1 / (SmoothTc * rate));
-        float te = EngineTarget, tm = MasterTarget;
-        for (int i = 0; i < frames; i++)
-        {
-            engine += (te - engine) * aE;
-            master += (tm - master) * aM;
-            envE[i] = engine * master;
-            envM[i] = master;
-        }
+        float aM = 1 - MathF.Exp(-1 / (0.05f * rate)), aS = 1 - MathF.Exp(-1 / (SmoothTc * rate));
+        float tm = MasterTarget;
+        for (int i = 0; i < frames; i++) envM[i] = master += (tm - master) * aM;
         var vs = voices;
+        buses.Clear();
+        foreach (var v in vs)
+            if (v.Bus is { } b && !buses.Contains(b))
+            {
+                buses.Add(b);
+                if (b.Env.Length < frames) b.Env = new float[frames];
+                float aE = 1 - MathF.Exp(-1 / (b.Tc * rate)), te = b.Target;
+                for (int i = 0; i < frames; i++) b.Env[i] = (b.Level += (te - b.Level) * aE) * envM[i];
+            }
         bool anyDone = false;
         foreach (var v in vs)
         {
@@ -65,7 +78,7 @@ sealed class Mixer
             float ang = (Math.Clamp(v.Pan, -1, 1) + 1) * MathF.PI / 4;
             const float Sqrt2 = 1.41421356f;
             float gl = MathF.Cos(ang) * Sqrt2, gr = MathF.Sin(ang) * Sqrt2;
-            var env = v.EngineBus ? envE : envM;
+            var env = v.Bus?.Env ?? envM;
             for (int i = 0; i < frames; i++)
             {
                 v.Gain += (tg - v.Gain) * aS;
@@ -125,7 +138,7 @@ sealed unsafe class AudioOut : IDisposable
     readonly Thread thread;
     readonly float[] mix = new float[Chunk * 2];
     volatile bool stop;
-    volatile int bufferMs, dropouts;
+    volatile int bufferMs;
 
     nint enumerator, device, client, renderClient;
     string? deviceId;
@@ -133,30 +146,6 @@ sealed unsafe class AudioOut : IDisposable
 
     /// <summary>Buffer the device actually granted (the requested one until a device is open).</summary>
     public int BufferMs => bufferMs;
-    /// <summary>Times the device ran out of sound (heard as a crackle).</summary>
-    public int Dropouts => dropouts;
-
-    // Dropout detection: Windows only takes sound from the buffer while it plays it, so when the buffer runs dry the amount
-    // taken falls behind the clock. lag = clock − taken; a rise of more than DropoutMs above the lowest lag seen is a dropout.
-    // The baseline drifts up by 200 ppm so a sound card clock that runs a little slow isn't counted.
-    const double DropoutMs = 8, DriftPerMs = 0.0002;
-    long written, startTicks, lastTicks;
-    double baseLag;
-    bool wasDry;
-
-    void CheckDropouts(uint padding)
-    {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        double tick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        double lag = (now - startTicks) * tick - (written - padding) * 1000.0 / Rate;
-        baseLag += (now - lastTicks) * tick * DriftPerMs;
-        lastTicks = now;
-        double rise = lag - baseLag;
-        bool dry = rise > DropoutMs;
-        if (dry && !wasDry) dropouts++;   // a gap spanning several wake-ups counts once
-        if (dry || rise < 0) baseLag = lag;
-        wasDry = dry;
-    }
 
     public AudioOut(Action<float[], int> render, int bufferMs)
     {
@@ -245,16 +234,12 @@ sealed unsafe class AudioOut : IDisposable
             for (int k = 0; k < n * 2; k++) dst[done * 2 + k] = Math.Clamp(mix[k], -1f, 1f);
             done += (uint)n;
         }
-        written += frames;
         return ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Slot(renderClient, 4))(renderClient, frames, 0) == 0;   // ReleaseBuffer
     }
 
     /// <summary>Keeps the buffer topped up until the device goes away, another one becomes the default, or the app closes.</summary>
     void Pump()
     {
-        // Fresh measurement per device; the clock starts with the full buffer just written (lag starts at −buffer, then settles).
-        written = (long)bufferFrames; startTicks = lastTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-        baseLag = double.MaxValue; wasDry = false;
         long nextCheck = Environment.TickCount64 + 500;
         while (!stop)
         {
@@ -262,7 +247,6 @@ sealed unsafe class AudioOut : IDisposable
             if (stop) return;
             uint padding;
             if (((delegate* unmanaged[Stdcall]<nint, uint*, int>)Slot(client, 6))(client, &padding) != 0) return;   // GetCurrentPadding; fails once the device is unplugged
-            CheckDropouts(padding);
             if (!Fill(bufferFrames - padding)) return;
             if (Environment.TickCount64 >= nextCheck)
             {

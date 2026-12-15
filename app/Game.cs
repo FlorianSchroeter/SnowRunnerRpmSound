@@ -30,17 +30,35 @@ readonly record struct Geometry(System.Numerics.Vector3 CamPos, System.Numerics.
 
 /// <summary>Geo: null if unreadable this frame (e.g. while loading or in the map view).</summary>
 readonly record struct GameSample(bool Attached, bool Ok, float Value, float? Timer, float? Load, int? Camera, float? Zoom, Geometry? Geo, string? Truck, bool Focus, bool Silent,
-    string? UnknownPart = null);   // set when the truck isn't in the game's own paks (mod): a part name of it, or empty
+    string? UnknownPart = null,   // set when the truck isn't in the game's own paks (mod): a part name of it, or empty
+    IReadOnlyList<OtherTruck>? Others = null,
+    long TruckId = 0,      // the driven truck's object; changes at once on a truck switch, the name only up to 0.5 s later
+    long WinchedTo = 0);   // object of the truck the driven one is winched to, 0 if none
+
+/// <summary>A known truck on the map other than the driven one. Id is its object address, stable while the map is loaded.
+/// Timer: the engine timer (counts up while running, down while off), null if unreadable.</summary>
+readonly record struct OtherTruck(long Id, string Truck, float Value, System.Numerics.Vector3 Pos, System.Numerics.Vector3 Fwd, float? Timer = null, float? Load = null)
+{
+    /// <summary>The value alone can't tell: when the game shuts a parked engine down, it may jump up for a while.</summary>
+    public bool Running => Timer is { } t ? t > 0 : Value > 0.02f;
+}
 
 /// <summary>Read-only access to SnowRunner's memory; reattaches when the game restarts.</summary>
 sealed class GameReader
 {
     readonly GamePath rpm;
-    readonly GamePath? timer, load, camera, zoom, truckFrame, cameraView;
+    readonly GamePath? timer, load, camera, zoom, truckFrame, cameraView, winch;
     readonly GamePath[] truckPaths;
+    // Vehicle list (begin, end) and paths inside a truck object, taken from the driven truck's paths without their first step.
+    readonly GamePath? listBegin, listEnd;
+    readonly long[]? objValue, objFrame, objTimer, objLoad;
+    readonly long[][] objNames = [];
+    readonly Dictionary<long, string?> listNames = [];   // object → truck name; null for trailers and unknown trucks
+    long[] listIds = [];
+    long nextList;
     Process? proc;
     nint h;
-    long modBase, nextAttach, nextTruck, nextSilent, lastKnown;
+    long modBase, nextAttach, nextTruck, nextSilent, lastKnown, drivenId;
     string? truck, unknownPart;
     bool silent;
     string[] names = [];
@@ -56,8 +74,20 @@ sealed class GameReader
         zoom = Opt("zoom_path.txt");
         truckFrame = Opt("truck_frame_path.txt");
         cameraView = Opt("camera_view_path.txt");
+        winch = Opt("winch_path.txt");
         var tf = Path.Combine(pointerDir, "truck_paths.txt");
         truckPaths = File.Exists(tf) ? [.. GamePath.LoadAll(tf).Take(4)] : [];
+        var lf = Path.Combine(pointerDir, "vehicle_list_path.txt");
+        if (File.Exists(lf) && GamePath.LoadAll(lf).ToArray() is [var lb, var le, ..])
+        {
+            long[]? Inside(GamePath? p) => p is not null && p.Module == rpm.Module && p.Base == rpm.Base && p.Offsets.Length > 1 && p.Offsets[0] == rpm.Offsets[0] ? p.Offsets[1..] : null;
+            objValue = Inside(rpm);
+            objFrame = Inside(truckFrame);
+            objLoad = Inside(load);
+            if (timer is { Offsets.Length: > 1 } tp && tp.Module == rpm.Module) objTimer = tp.Offsets[1..];   // other base; checked against the driven truck when read
+            objNames = [.. truckPaths.Select(Inside).OfType<long[]>()];
+            if (objValue is not null && objNames.Length > 0) (listBegin, listEnd) = (lb, le);
+        }
     }
 
     public bool Attached => proc is { HasExited: false } && h != 0;
@@ -75,6 +105,8 @@ sealed class GameReader
         float? v = ReadFloat(rpm);
         if (v is null) { truck = unknownPart = null; lastKnown = 0; return new(Attached, false, 0, null, null, null, null, null, null, Attached && HasFocus, Attached && Silent()); }
         long now = Environment.TickCount64;
+        long id = DrivenId();
+        if (id != drivenId) { drivenId = id; nextTruck = 0; }   // switched: read the new name now
         if (now >= nextTruck)
         {
             nextTruck = now + 500;
@@ -84,7 +116,71 @@ sealed class GameReader
             else if (names.Length > 0 && now - lastKnown >= 1500) (truck, unknownPart) = (null, part ?? "");   // until then keeps the last name, e.g. while loading
         }
         return new(true, true, v.Value, timer is null ? null : ReadFloat(timer), load is null ? null : ReadFloat(load),
-                   camera is null ? null : ReadInt(camera), zoom is null ? null : ReadFloat(zoom), ReadGeometry(), truck, HasFocus, Silent(), unknownPart);
+                   camera is null ? null : ReadInt(camera), zoom is null ? null : ReadFloat(zoom), ReadGeometry(), truck, HasFocus, Silent(), unknownPart, Others(now), drivenId,
+                   winch is not null && Resolve(winch) is var wa and not 0 && Ptr(wa, out var w) ? w : 0);
+    }
+
+    // The other known trucks on the map; the list itself is read twice a second, their values every time.
+    List<OtherTruck>? Others(long now)
+    {
+        if (listBegin is null || listEnd is null || objValue is null) return null;
+        if (now >= nextList)
+        {
+            nextList = now + 500;
+            long b = Resolve(listBegin), e = Resolve(listEnd);
+            int n = (int)Math.Clamp((e - b) / 8, 0, 1024);
+            var buf = new byte[n * 8];
+            if (b == 0 || n == 0 || !Native.ReadProcessMemory(h, b, buf, buf.Length, out _)) listIds = [];
+            else listIds = [.. Enumerable.Range(0, n).Select(i => BitConverter.ToInt64(buf, i * 8))];
+            foreach (var id in listNames.Keys.Except(listIds).ToList()) listNames.Remove(id);
+            foreach (var id in listIds) if (!listNames.ContainsKey(id)) listNames[id] = NameOf(id);
+        }
+        long driven = drivenId;
+        // The timer path starts elsewhere; its object has to be the driven truck for the offset to fit all trucks.
+        bool timerFits = objTimer is not null && timer is not null && Ptr(modBase + timer.Base, out var troot) && Ptr(troot + timer.Offsets[0], out var tobj) && tobj == driven;
+        var res = new List<OtherTruck>();
+        foreach (var id in listIds)
+        {
+            if (id == driven || listNames.GetValueOrDefault(id) is not { } name) continue;
+            long va = Inside(id, objValue);
+            float value = va != 0 && Native.ReadProcessMemory(h, va, b4, 4, out _) && BitConverter.ToSingle(b4) is var f && float.IsFinite(f) ? f : 0;   // unreadable until the engine ran once
+            long fa = objFrame is null ? 0 : Inside(id, objFrame);
+            if (fa == 0 || !Native.ReadProcessMemory(h, fa, b128, 0x3C, out _)) continue;
+            var fwd = Vec(0); var pos = Vec(0x30);
+            if (!IsUnit(fwd) || !float.IsFinite(pos.LengthSquared())) continue;
+            long ta = timerFits ? Inside(id, objTimer!) : 0;
+            float? tm = ta != 0 && Native.ReadProcessMemory(h, ta, b4, 4, out _) && BitConverter.ToSingle(b4) is var tv && float.IsFinite(tv) ? tv : null;
+            long la = objLoad is null ? 0 : Inside(id, objLoad);
+            float? ld = la != 0 && Native.ReadProcessMemory(h, la, b4, 4, out _) && BitConverter.ToSingle(b4) is var lv && float.IsFinite(lv) ? lv : null;
+            res.Add(new(id, name, value, pos, fwd, tm, ld));
+        }
+        return res;
+    }
+
+    long DrivenId() => Ptr(modBase + rpm.Base, out var root) && Ptr(root + rpm.Offsets[0], out var d) ? d : 0;
+
+    // Follows offsets inside an object: pointers along the way, the last one added.
+    long Inside(long obj, long[] offs)
+    {
+        long a = obj;
+        for (int i = 0; i < offs.Length - 1; i++)
+            if (!Ptr(a + offs[i], out a)) return 0;
+        return a + offs[^1];
+    }
+
+    // A known truck's name from its part names; null for trailers (no part name there) and trucks not in the game's paks.
+    string? NameOf(long obj)
+    {
+        foreach (var offs in objNames)
+        {
+            long a = Inside(obj, offs);
+            if (a == 0 || !Native.ReadProcessMemory(h, a, b128, b128.Length, out _)) continue;
+            int n = Array.IndexOf(b128, (byte)0);
+            if (n < 4 || b128[..n].Any(c => c < 0x20 || c > 0x7E)) continue;
+            var text = Encoding.ASCII.GetString(b128, 0, n);
+            if (names.FirstOrDefault(x => text.Contains(x, StringComparison.OrdinalIgnoreCase)) is { } name) return name;
+        }
+        return null;
     }
 
     System.Numerics.Vector3 Vec(int offset) => new(BitConverter.ToSingle(b128, offset), BitConverter.ToSingle(b128, offset + 4), BitConverter.ToSingle(b128, offset + 8));
