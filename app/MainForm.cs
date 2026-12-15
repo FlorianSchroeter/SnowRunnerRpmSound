@@ -619,7 +619,7 @@ sealed class MainForm : Form
         filling = true;
         var p = engine.Profile;
         truckDefaults = engine.Truck is { } truck ? store.DefaultProfile(truck) : null;
-        profileBox.Text = $"Truck profile: {engine.Truck ?? "no truck yet"}";
+        profileBox.Text = $"Truck profile: {engine.Truck ?? (engine.UnknownTruck ? "unknown truck" : "no truck yet")}";
         if (profilePanel is not null) SetEnabled(profilePanel, engine.Truck is not null);   // without a truck nothing would be saved
         foreach (var (box, get, _) in profileFields) box.Value = Math.Clamp((decimal)get(p), box.Minimum, box.Maximum);
         useHigh.Checked = p.UseHigh;

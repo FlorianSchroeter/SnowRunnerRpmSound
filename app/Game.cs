@@ -29,7 +29,8 @@ record GamePath(string Module, long Base, long[] Offsets)
 readonly record struct Geometry(System.Numerics.Vector3 CamPos, System.Numerics.Vector3 CamRight, System.Numerics.Vector3 TruckPos, System.Numerics.Vector3 TruckFwd);
 
 /// <summary>Geo: null if unreadable this frame (e.g. while loading or in the map view).</summary>
-readonly record struct GameSample(bool Attached, bool Ok, float Value, float? Timer, float? Load, int? Camera, float? Zoom, Geometry? Geo, string? Truck, bool Focus, bool Silent);
+readonly record struct GameSample(bool Attached, bool Ok, float Value, float? Timer, float? Load, int? Camera, float? Zoom, Geometry? Geo, string? Truck, bool Focus, bool Silent,
+    string? UnknownPart = null);   // set when the truck isn't in the game's own paks (mod): a part name of it, or empty
 
 /// <summary>Read-only access to SnowRunner's memory; reattaches when the game restarts.</summary>
 sealed class GameReader
@@ -39,8 +40,8 @@ sealed class GameReader
     readonly GamePath[] truckPaths;
     Process? proc;
     nint h;
-    long modBase, nextAttach, nextTruck, nextSilent;
-    string? truck;
+    long modBase, nextAttach, nextTruck, nextSilent, lastKnown;
+    string? truck, unknownPart;
     bool silent;
     string[] names = [];
     readonly byte[] b8 = new byte[8], b4 = new byte[4], b128 = new byte[128];
@@ -72,11 +73,18 @@ sealed class GameReader
     public GameSample Sample()
     {
         float? v = ReadFloat(rpm);
-        if (v is null) { truck = null; return new(Attached, false, 0, null, null, null, null, null, null, Attached && HasFocus, Attached && Silent()); }
+        if (v is null) { truck = unknownPart = null; lastKnown = 0; return new(Attached, false, 0, null, null, null, null, null, null, Attached && HasFocus, Attached && Silent()); }
         long now = Environment.TickCount64;
-        if (now >= nextTruck) { nextTruck = now + 500; truck = TruckName() ?? truck; }   // keeps the last name while loading
+        if (now >= nextTruck)
+        {
+            nextTruck = now + 500;
+            var (name, part) = TruckName();
+            if (name is not null || lastKnown == 0) lastKnown = now;
+            if (name is not null) (truck, unknownPart) = (name, null);
+            else if (names.Length > 0 && now - lastKnown >= 1500) (truck, unknownPart) = (null, part ?? "");   // until then keeps the last name, e.g. while loading
+        }
         return new(true, true, v.Value, timer is null ? null : ReadFloat(timer), load is null ? null : ReadFloat(load),
-                   camera is null ? null : ReadInt(camera), zoom is null ? null : ReadFloat(zoom), ReadGeometry(), truck, HasFocus, Silent());
+                   camera is null ? null : ReadInt(camera), zoom is null ? null : ReadFloat(zoom), ReadGeometry(), truck, HasFocus, Silent(), unknownPart);
     }
 
     System.Numerics.Vector3 Vec(int offset) => new(BitConverter.ToSingle(b128, offset), BitConverter.ToSingle(b128, offset + 4), BitConverter.ToSingle(b128, offset + 8));
@@ -122,11 +130,12 @@ sealed class GameReader
         return a != 0 && Native.ReadProcessMemory(h, a, b4, 4, out _) ? BitConverter.ToInt32(b4) : null;
     }
 
-    // The truck name most paths agree on; the paths point to part names like "pacific_p12w_suspension_default".
-    string? TruckName()
+    // The truck name most paths agree on, and the first part name read; the paths point to part names like "pacific_p12w_suspension_default".
+    (string? name, string? part) TruckName()
     {
-        if (names.Length == 0) return null;
+        if (names.Length == 0) return (null, null);
         var found = new List<string>();
+        string? part = null;
         foreach (var p in truckPaths)
         {
             long a = Resolve(p);
@@ -134,9 +143,10 @@ sealed class GameReader
             int n = Array.IndexOf(b128, (byte)0);
             if (n < 4 || b128[..n].Any(c => c < 0x20 || c > 0x7E)) continue;
             var text = Encoding.ASCII.GetString(b128, 0, n);
+            part ??= text;
             if (names.FirstOrDefault(x => text.Contains(x, StringComparison.OrdinalIgnoreCase)) is { } name) found.Add(name);
         }
-        return found.GroupBy(x => x).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+        return (found.GroupBy(x => x).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key, part);
     }
 
     bool HasFocus { get { Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out int pid); return proc is not null && pid == proc.Id; } }

@@ -19,6 +19,8 @@ Replaces SnowRunner's engine sound with one that follows the engine speed. A sma
 ## Planned features
 
 - 3D effects for the truck's other sounds too, such as horn, brakes, gearbox, turbo and wheels. So far only the engine and start/stop sounds have them.
+- Support for trucks added by mods. Not guaranteed: it's still open whether their own engine sounds can be read and muted.
+- Engine sound for your other running trucks, quieter the further away they are. Not guaranteed either: the app still needs a reliable way to read them from the game's memory.
 
 ## Where the RPM comes from
 
@@ -44,8 +46,8 @@ Standing still, the RPM is close to what the needle shows. While driving, the ne
 ## Requirements
 
 - Windows, SnowRunner from Steam. Epic and Game Pass versions very likely don't work.
-- Trucks from the base game and DLCs. Trucks added by mods aren't supported yet; untick **Sound on** while driving one.
-- Made for one running truck at a time. Co-op and several running trucks aren't tested yet; engines of other trucks are probably silent, because the app mutes all trucks but only plays the one you drive.
+- Trucks from the base game and DLCs. Trucks added by mods aren't supported yet: the app stays silent and the game plays their own sound. If you hear two engines, untick **Sound on** while driving that truck.
+- Only the truck you drive has engine sound. Your other trucks are silent even with the engine running, because the app mutes all trucks but only plays yours. Co-op isn't tested yet; other players' trucks are probably silent too.
 - .NET 10 Desktop Runtime (x64) or newer.
 - The memory paths fit one SnowRunner version (see `pointers/game_version.txt`). After a game update the app may need an update too; it says so.
 

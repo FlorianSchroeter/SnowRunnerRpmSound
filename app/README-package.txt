@@ -16,9 +16,10 @@ Runs next to the game in the tray; reads the game's memory (read-only), changes 
 
 Requirements
 - Windows, SnowRunner from Steam (current version). Epic/Game Pass versions very likely don't work.
-- Trucks from the base game and DLCs. Trucks added by mods aren't supported yet; untick "Sound on" while driving one.
-- Made for one running truck at a time. Co-op and several running trucks aren't tested yet; engines of other trucks
-  are probably silent, because the app mutes all trucks but only plays the one you drive.
+- Trucks from the base game and DLCs. Trucks added by mods aren't supported yet: the app stays silent and
+  the game plays their own sound. If you hear two engines, untick "Sound on" while driving that truck.
+- Only the truck you drive has engine sound. Your other trucks are silent even with the engine running, because the app
+  mutes all trucks but only plays yours. Co-op isn't tested yet; other players' trucks are probably silent too.
 - .NET 10 Desktop Runtime (x64) or newer. If it's missing, Windows says so on start and offers the download.
 
 First start

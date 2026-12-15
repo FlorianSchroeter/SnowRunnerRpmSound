@@ -60,6 +60,8 @@ sealed class EngineController : IDisposable
     string AudioText => $"audio buffer {Audio.BufferMs} ms";
     public AppSettings Settings => store.Settings;
     public string? Truck { get; private set; }
+    /// <summary>The game runs a truck that isn't in its own paks, e.g. from a mod.</summary>
+    public bool UnknownTruck { get; private set; }
     public Profile Profile { get; private set; } = new();
     public string? PaksDir => reader.PaksDir;
 
@@ -153,6 +155,11 @@ sealed class EngineController : IDisposable
         }
         lastSignal = now;
 
+        if (UnknownTruck != (m.UnknownPart is not null))
+        {
+            UnknownTruck = m.UnknownPart is not null;
+            if (UnknownTruck) DropTruck();   // the game plays its own sound for it, so the app stays silent
+        }
         if (m.Truck is not null && m.Truck != Truck && m.Truck != loadingTruck) SwitchTruck(m.Truck);
 
         // Camera: cab loops in cab view, quick crossfade.
@@ -241,6 +248,12 @@ sealed class EngineController : IDisposable
         SetTargets(p);
         CheckStartSound(p, now);
 
+        if (UnknownTruck)
+        {
+            ShortStatus = "Unknown truck (mod?) · sound left to the game";
+            Status = $"{ShortStatus} · part name read: {(m.UnknownPart is "" ? "none" : m.UnknownPart)} · value {v:F3}";
+            return;
+        }
         ShortStatus = $"{Truck ?? "unknown truck"} · {(running ? $"engine on · {rpm:F0} RPM" : "engine off")}" +
                       (paused ? " · paused" : "") + (m.Silent ? " · game in background" : "");
         Status = $"{Truck ?? "unknown truck"} · {(running ? "engine on" : "engine off")} · {rpm:F0} RPM (value {v:F3}) · load {m.Load ?? 0:F2}" +
