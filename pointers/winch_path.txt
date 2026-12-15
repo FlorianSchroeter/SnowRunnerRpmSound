@@ -1,0 +1,3 @@
+# The truck the active truck is winched to (pointer to its object, 0 if none). Both trucks point to each other.
+# Confirmed 2026-12-15: Don <-> Bandit, then Don <-> Loadstar, 0 after detaching.
+SnowRunner.exe+02A93BE8: 20,8D8

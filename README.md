@@ -8,7 +8,8 @@ Replaces SnowRunner's engine sound with one that follows the engine speed. A sma
 
 - Engine sound driven by engine speed, load and throttle; start/stop sounds replaced too.
 - Switches between the truck's cab and outside sounds with the camera view.
-- Outside the cab: panning, front/back distance and zoom, from the engine's real position.
+- Outside the cab: panning, front/back distance and zoom, from the engine's real position. In the cab: panning while you look around.
+- Your other trucks with their engine running sound too, quieter with distance, with start and stop sounds. A truck on your winch follows your engine.
 - Per-truck profiles in RPM, with tested settings shipped for some trucks.
 - Repairs for engine loops with audible pitch drops (pitch flattened, drop cut out).
 - Follows the game's volume settings, pause menu and focus.
@@ -20,7 +21,6 @@ Replaces SnowRunner's engine sound with one that follows the engine speed. A sma
 
 - 3D effects for the truck's other sounds too, such as horn, brakes, gearbox, turbo and wheels. So far only the engine and start/stop sounds have them.
 - Support for trucks added by mods. Not guaranteed: it's still open whether their own engine sounds can be read and muted.
-- Engine sound for your other running trucks, quieter the further away they are. Not guaranteed either: the app still needs a reliable way to read them from the game's memory.
 
 ## Where the RPM comes from
 
@@ -47,7 +47,7 @@ Standing still, the RPM is close to what the needle shows. While driving, the ne
 
 - Windows, SnowRunner from Steam. Epic and Game Pass versions very likely don't work.
 - Trucks from the base game and DLCs. Trucks added by mods aren't supported yet: the app stays silent and the game plays their own sound. If you hear two engines, untick **Sound on** while driving that truck.
-- Only the truck you drive has engine sound. Your other trucks are silent even with the engine running, because the app mutes all trucks but only plays yours. Co-op isn't tested yet; other players' trucks are probably silent too.
+- Co-op isn't tested yet. Other players' trucks may sound wrong or not at all.
 - .NET 10 Desktop Runtime (x64) or newer.
 - The memory paths fit one SnowRunner version (see `pointers/game_version.txt`). After a game update the app may need an update too; it says so.
 
@@ -62,7 +62,7 @@ Per truck, once: idle 3 s, then, only for trucks without known dial values, full
 
 Settings, profiles and the `initial.pak` backup live in `%LOCALAPPDATA%\SnowRunnerRpmSound`.
 
-**Crackling sound:** App → Audio buffer → 100 ms or more, then restart the app. Seen with a wireless headset, where 150 ms helped.
+**Crackling sound:** App → Audio buffer → 100 ms or more, then restart the app.
 
 **Audio device:** select it in Windows before starting the app. Switching devices while the app runs isn't supported; restart the app afterwards.
 

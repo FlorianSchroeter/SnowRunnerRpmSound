@@ -1,0 +1,4 @@
+# All vehicles on the map (trucks and trailers): array of object pointers, begin and end. Survived a restart and a map switch (2026-12-15).
+# Each truck object has the same layout as the driven one, so the driven truck's paths (after their first offset) work on it too.
+SnowRunner.exe+02AA6328: 0
+SnowRunner.exe+02AA6330: 0
