@@ -2558,6 +2558,6 @@
   "maxRpm": 2550,
   "baseHeavy": 1050,
   "hiFrom": 650,
-  "hiTo": 4000,
+  "hiTo": 3500,
   "baseHigh": 1500
 }

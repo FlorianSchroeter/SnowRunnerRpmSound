@@ -27,6 +27,10 @@ sealed class Profile
     public double? StartDelay { get; set; }
     /// <summary>Off: the "high" loop never plays, "low" covers the whole RPM range (for trucks whose high loop doesn't fit).</summary>
     public bool UseHigh { get; set; } = true;
+    /// <summary>"High" blends in by driving speed (km/h) instead of RPM, e.g. when it holds driving noise that doesn't fit a slow truck.</summary>
+    public bool HighBySpeed { get; set; }
+    public double HiFromKmh { get; set; } = 20;
+    public double HiToKmh { get; set; } = 40;
     public double PitchStr { get; set; } = 0.5;
     public double HeavyVol { get; set; } = 0.4;
     public double LoadGain { get; set; } = 1.5;

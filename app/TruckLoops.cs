@@ -40,11 +40,13 @@ sealed class TruckLoops
         return new(truck, set, repaired, bus);
     }
 
-    /// <summary>Idle → low by RPM, low → high by RPM, heavy by load; pitched by RPM; cab/outside crossfaded, both panned. Adjust may change a loop's gain (test bench).</summary>
-    public void SetTargets(Profile p, double rpm, double load, double cabMix, double outsideGain, double pan, Func<string, double, double>? adjust = null)
+    /// <summary>Idle → low by RPM, low → high by RPM or speed, heavy by load; pitched by RPM; cab/outside crossfaded, both panned. Adjust may change a loop's gain (test bench).</summary>
+    public void SetTargets(Profile p, double rpm, double load, double cabMix, double outsideGain, double pan, double speedKmh, Func<string, double, double>? adjust = null)
     {
         static double Clamp(double x) => Math.Clamp(x, 0, 1);
-        double toLow = Clamp((rpm - p.IdleRpm) / Math.Max(1, p.LowFade)), toHigh = p.UseHigh ? Clamp((rpm - p.HiFrom) / Math.Max(1, p.HiTo - p.HiFrom)) : 0;
+        double toLow = Clamp((rpm - p.IdleRpm) / Math.Max(1, p.LowFade)), toHigh = !p.UseHigh ? 0
+            : p.HighBySpeed ? Clamp((speedKmh - p.HiFromKmh) / Math.Max(1, p.HiToKmh - p.HiFromKmh))
+            : Clamp((rpm - p.HiFrom) / Math.Max(1, p.HiTo - p.HiFrom));
         double run = Math.Sin(toLow * Math.PI / 2);
         void Set(string k, double gain, double reference)
         {

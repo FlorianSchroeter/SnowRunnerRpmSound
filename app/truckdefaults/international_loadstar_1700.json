@@ -1,0 +1,10 @@
+{
+  "hiFrom": 1800,
+  "hiTo": 2200,
+  "baseLow": 1600,
+  "baseHigh": 2200,
+  "hiFromKmh": 25,
+  "hiToKmh": 35,
+  "highBySpeed": true,
+  "maxRpm": 2680
+}

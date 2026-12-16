@@ -18,11 +18,12 @@ sealed class MainForm : Form
                                             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 4, 3, 8) };
     readonly Label muteStatus = new() { AutoSize = true, MaximumSize = new Size(W - 30, 0), Padding = new Padding(0, 4, 0, 0) };
     readonly GroupBox profileBox = Group("Truck profile");
-    readonly CheckBox useHigh = new() { Text = "Use the \"high\" loop", AutoSize = true };
+    readonly ComboBox highMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };   // off, by RPM, by speed
     readonly CheckBox afterCranking = new() { Text = "Engine after cranking", AutoSize = true };
     NumericUpDown? delayBox;   // grayed out while "Engine after cranking" is off
     NumericUpDown heavyBase = null!;
     readonly List<NumericUpDown> highBoxes = [];   // grayed out while "high" is off
+    NumericUpDown highFrom = null!, highTo = null!;   // RPM or km/h, by the high loop mode
     readonly Label calStatus = new() { AutoSize = true, MaximumSize = new Size(W - 30, 0) };
     readonly List<(NumericUpDown box, Func<Profile, double> get, Action<Profile, double> set)> profileFields = [];
     readonly CheckBox soundOn, replaceEngine, replaceStartStop, muteRev, muteAcc;
@@ -204,25 +205,33 @@ sealed class MainForm : Form
         var idle = AddField(pp, "Idle RPM", 100, 3000, 10, 0, p => p.IdleRpm, (p, v) => p.IdleRpm = v, Tips.IdleRpm);
         var lowFade = AddField(pp, "Idle → low fade (RPM)", 0, 5000, 50, 0, p => p.LowFade, (p, v) => p.LowFade = v, Tips.LowFade);
         var lowBase = AddField(pp, "Low base RPM", 100, 6000, 50, 0, p => p.BaseLow, (p, v) => p.BaseLow = v, Tips.LowBase);
-        var highFrom = AddField(pp, "Low → high from RPM", 0, 9000, 50, 0, p => p.HiFrom, (p, v) => p.HiFrom = v, Tips.HighFrom);
+        highFrom = AddField(pp, "Low → high from RPM", 0, 9000, 50, 0, p => p.HighBySpeed ? p.HiFromKmh : p.HiFrom, (p, v) => { if (p.HighBySpeed) p.HiFromKmh = v; else p.HiFrom = v; }, Tips.HighFrom);
         var highBase = AddField(pp, "High base RPM", 100, 6000, 50, 0, p => p.BaseHigh, (p, v) => p.BaseHigh = v, Tips.HighBase);
-        var highTo = AddField(pp, "Low → high to RPM", 0, 9000, 50, 0, p => p.HiTo, (p, v) => p.HiTo = v, Tips.HighTo);
+        highTo = AddField(pp, "Low → high to RPM", 0, 9000, 50, 0, p => p.HighBySpeed ? p.HiToKmh : p.HiTo, (p, v) => { if (p.HighBySpeed) p.HiToKmh = v; else p.HiTo = v; }, Tips.HighTo);
         heavyBase = AddField(pp, "Heavy base RPM", 100, 6000, 50, 0, p => p.HeavyBase, (p, v) => p.BaseHeavy = v, Tips.HeavyBase);
         var heavyVolume = AddField(pp, "Heavy volume", 0, 1, 0.05m, 2, p => p.HeavyVol, (p, v) => p.HeavyVol = v, Tips.HeavyVolume);
         var max = AddField(pp, "Max RPM", 500, 6000, 50, 0, p => p.MaxRpm, (p, v) => p.MaxRpm = v, Tips.MaxRpm);
         var loadGain = AddField(pp, "Load gain", 0, 5, 0.1m, 2, p => p.LoadGain, (p, v) => p.LoadGain = v, Tips.LoadGain);
         var pitch = AddField(pp, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v, Tips.PitchStrength);
         var smooth = AddField(pp, "Crossfade ms", 5, 500, 5, 0, p => p.Smooth, (p, v) => p.Smooth = v, Tips.Crossfade);
-        highBoxes.AddRange([highFrom, highTo, highBase]);
-        useHigh.CheckedChanged += (_, _) =>
+        highBoxes.Add(highBase);
+        highBoxes.AddRange([highFrom, highTo]);
+        highMode.Items.AddRange(["Off", "By RPM", "By speed"]);
+        highMode.SelectedIndexChanged += (_, _) =>
         {
-            foreach (var b in highBoxes) b.Enabled = useHigh.Checked;
+            UpdateHighBoxes(highMode.SelectedIndex > 0, highMode.SelectedIndex == 2);
             if (filling) return;
-            engine.Profile.UseHigh = useHigh.Checked; engine.SaveProfile();
+            (engine.Profile.UseHigh, engine.Profile.HighBySpeed) = (highMode.SelectedIndex > 0, highMode.SelectedIndex == 2);
+            engine.SaveProfile();
         };
-        Tip(useHigh, Tips.UseHigh);
-        pp.Controls.Add(useHigh);
-        pp.SetColumnSpan(useHigh, 4);
+        var highLabel = new Label { Text = "High loop", AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
+        Tip(highLabel, Tips.HighMode);
+        Tip(highMode, Tips.HighMode);
+        pp.Controls.Add(highLabel);
+        pp.Controls.Add(highMode);
+        var spacer = new Label { AutoSize = true };
+        pp.Controls.Add(spacer);
+        pp.SetColumnSpan(spacer, 2);
         afterCranking.CheckedChanged += (_, _) =>
         {
             UpdateCranking();
@@ -240,7 +249,7 @@ sealed class MainForm : Form
         var valueMax = AddField(pp, "Value at max", 0, 2, 0.001m, 3, p => p.VMax, (p, v) => p.VMax = v,
             "The game's internal RPM value at max RPM. Fixed at 1 for trucks with known dial values, else set by calibration.");
         int tab = 0;   // Tab goes down the left column, then down the right one
-        foreach (var c in new Control[] { idle, lowBase, highBase, heavyBase, max, lowFade, highFrom, highTo, heavyVolume, loadGain, pitch, smooth, useHigh, afterCranking, delayBox, valueIdle, valueMax }) c.TabIndex = tab++;
+        foreach (var c in new Control[] { idle, lowBase, highBase, heavyBase, max, lowFade, highFrom, highTo, heavyVolume, loadGain, pitch, smooth, highMode, afterCranking, delayBox, valueIdle, valueMax }) c.TabIndex = tab++;
         var pf = Flow();
         AddNote(pf, "Values of the truck you're driving; saved per truck.");
         pf.Controls.Add(pp);
@@ -431,7 +440,7 @@ sealed class MainForm : Form
         shortStatus.MaximumSize = new Size(leftW, 0);
         versionWarning.MaximumSize = new Size(leftW, 0);
         // Live details: tall enough for the longest realistic status line at this width, plus the group title.
-        const string Longest = "international_scout_800 · engine on · 2600 RPM (value 0.887) · load 0.85 · camera outside, zoom 100%, 14.7 m, " +
+        const string Longest = "international_scout_800 · engine on · 2600 RPM (value 0.887) · load 0.85 · 25 km/h · camera outside, zoom 100%, 14.7 m, " +
                                "pan -0.60, front/back +6.0 dB, engine 4.0 m ahead (average), no truck position read" +
                                " · PAUSED · game muted · game volume 100% · audio buffer 200 ms";
         int textH = TextRenderer.MeasureText(Longest, Font, new Size(leftW - 2 * 8 - 10, 0), TextFormatFlags.WordBreak).Height;
@@ -581,6 +590,7 @@ sealed class MainForm : Form
         var d = store.DefaultProfile(truck);   // tested values shipped with the app for this truck, else the general defaults
         (p.MaxRpm, p.IdleRpm, p.LowFade, p.HiFrom, p.HiTo, p.BaseLow, p.BaseHigh, p.BaseHeavy) = (d.MaxRpm, d.IdleRpm, d.LowFade, d.HiFrom, d.HiTo, d.BaseLow, d.BaseHigh, d.BaseHeavy);
         (p.PitchStr, p.HeavyVol, p.LoadGain, p.Smooth, p.UseHigh) = (d.PitchStr, d.HeavyVol, d.LoadGain, d.Smooth, d.UseHigh);
+        (p.HighBySpeed, p.HiFromKmh, p.HiToKmh) = (d.HighBySpeed, d.HiFromKmh, d.HiToKmh);
         p.EngineAfterCranking = null; p.StartDelay = null;   // follow the shipped defaults
         if (DialTable.Has(truck)) p.VMax = d.VMax;
         engine.SaveProfile();
@@ -603,6 +613,7 @@ sealed class MainForm : Form
             (DialTable.Has(engine.Truck) && !Same(p.VMax, t.VMax) || !Same(p.MaxRpm, t.MaxRpm) || !Same(p.IdleRpm, t.IdleRpm) || !Same(p.LowFade, t.LowFade) || !Same(p.HiFrom, t.HiFrom) || !Same(p.HiTo, t.HiTo) ||
              !Same(p.BaseLow, t.BaseLow) || !Same(p.BaseHigh, t.BaseHigh) || !Same(p.HeavyBase, t.HeavyBase) || !Same(p.PitchStr, t.PitchStr) ||
              !Same(p.HeavyVol, t.HeavyVol) || !Same(p.LoadGain, t.LoadGain) || !Same(p.Smooth, t.Smooth) || p.UseHigh != t.UseHigh ||
+             p.HighBySpeed != t.HighBySpeed || !Same(p.HiFromKmh, t.HiFromKmh) || !Same(p.HiToKmh, t.HiToKmh) ||
              (p.EngineAfterCranking is { } ac && ac != (t.EngineAfterCranking ?? false)) || (p.StartDelay is { } sd && !Same(sd, t.StartDelay ?? -1)));
     }
 
@@ -654,8 +665,8 @@ sealed class MainForm : Form
         profileBox.Text = $"Truck profile: {engine.Truck ?? (engine.UnknownTruck ? "unknown truck" : "no truck yet")}";
         if (profilePanel is not null) SetEnabled(profilePanel, engine.Truck is not null);   // without a truck nothing would be saved
         foreach (var (box, get, _) in profileFields) box.Value = Math.Clamp((decimal)get(p), box.Minimum, box.Maximum);
-        useHigh.Checked = p.UseHigh;
-        foreach (var b in highBoxes) b.Enabled = p.UseHigh;
+        highMode.SelectedIndex = !p.UseHigh ? 0 : p.HighBySpeed ? 2 : 1;
+        UpdateHighBoxes(p.UseHigh, p.HighBySpeed);
         afterCranking.Checked = engine.AfterCranking(p);
         UpdateCranking();
         calStatus.Text = $"Learned: idle {(p.CalIdle ? "✓" : "–")}, max {(DialTable.Has(engine.Truck) ? "from the dial" : p.CalMax ? "✓" : "–")}";
@@ -680,6 +691,26 @@ sealed class MainForm : Form
         }
     }
 
+    void UpdateHighBoxes(bool use, bool speed)
+    {
+        foreach (var b in highBoxes) b.Enabled = use;
+        bool was = filling;
+        filling = true;
+        SetHighUnits(highFrom, highTo, speed, engine.Profile);
+        filling = was;
+    }
+
+    // The from/to pair shows RPM or km/h, depending on the high loop mode.
+    internal static void SetHighUnits(NumericUpDown from, NumericUpDown to, bool speed, Profile p)
+    {
+        foreach (var (b, rpmV, kmhV) in new[] { (from, p.HiFrom, p.HiFromKmh), (to, p.HiTo, p.HiToKmh) })
+        {
+            if (b.Tag is Label l) l.Text = speed ? l.Text.Replace(" RPM", " km/h") : l.Text.Replace(" km/h", " RPM");
+            (b.Maximum, b.Increment) = speed ? (200m, 1m) : (9000m, 50m);
+            b.Value = Math.Clamp((decimal)(speed ? kmhV : rpmV), b.Minimum, b.Maximum);
+        }
+    }
+
     NumericUpDown AddField(TableLayoutPanel t, string label, decimal min, decimal max, decimal step, int decimals, Func<Profile, double> get, Action<Profile, double> set, string tip)
     {
         var box = new NumericUpDown { Minimum = min, Maximum = max, Increment = step, DecimalPlaces = decimals, Width = 90 };
@@ -691,6 +722,7 @@ sealed class MainForm : Form
             if (engine.Profile.BaseHeavy is null) SyncField(heavyBase, engine.Profile.HeavyBase);   // heavy base follows low until set
         };
         var l = new Label { Text = label, AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
+        box.Tag = l;
         t.Controls.Add(l);
         t.Controls.Add(box);
         Tip(l, tip);

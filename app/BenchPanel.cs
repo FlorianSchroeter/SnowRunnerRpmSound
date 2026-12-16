@@ -19,7 +19,8 @@ sealed class BenchPanel : UserControl
     readonly List<string?> versions = [];   // versionFilter entries after "All versions"; null = base game
     readonly TrackBar rpmBar = new() { Minimum = 300, Maximum = 6000, TickFrequency = 250, Width = 300, Value = 650, AutoSize = false, Height = 36 };
     readonly TrackBar loadBar = new() { Minimum = 0, Maximum = 100, TickFrequency = 10, Width = 300, AutoSize = false, Height = 36 };
-    readonly Label rpmText = new() { AutoSize = true }, loadText = new() { AutoSize = true, MinimumSize = new Size(80, 0) }, status = new() { AutoSize = true };
+    readonly TrackBar speedBar = new() { Minimum = 0, Maximum = 80, TickFrequency = 10, Width = 300, AutoSize = false, Height = 36 };
+    readonly Label rpmText = new() { AutoSize = true }, loadText = new() { AutoSize = true, MinimumSize = new Size(105, 0) }, speedText = new() { AutoSize = true }, status = new() { AutoSize = true };
     readonly CheckBox sweep = new() { Text = "Sweep", AutoSize = true };
     readonly ComboBox matchPair = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     readonly RadioButton matchTurns = new() { Text = "In turns", AutoSize = true, Checked = true, Margin = new Padding(16, 6, 3, 3) };
@@ -29,7 +30,7 @@ sealed class BenchPanel : UserControl
     readonly Dictionary<string, (Label name, ProgressBar bar, Label text)> loopRows = [];
     readonly List<(NumericUpDown box, Func<Profile, double> get, Action<Profile, double> set)> fields = [];
     readonly CheckBox afterCranking = new() { Text = "Engine after cranking", AutoSize = true };
-    readonly CheckBox useHigh = new() { Text = "Use the \"high\" loop", AutoSize = true };
+    readonly ComboBox highMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };   // off, by RPM, by speed
     readonly CheckBox repairBox = new() { Text = "Repaired loops (where a repair exists)", AutoSize = true };
     readonly CheckBox includeRpm = new() { Text = "Include idle/max RPM (only if read off the needle in the game)", AutoSize = true };
     readonly ToolTip tips = Tips.New();
@@ -90,9 +91,14 @@ sealed class BenchPanel : UserControl
         loadBar.ValueChanged += (_, _) => { bench.Load = loadBar.Value / 100f; loadText.Text = $"Load {loadBar.Value} %"; };
         rpmText.Text = "RPM 650";
         loadText.Text = "Load 0 %";
+        speedBar.ValueChanged += (_, _) => { bench.Speed = speedBar.Value; speedText.Text = $"Speed {speedBar.Value} km/h"; };
+        speedText.Text = "Speed 0 km/h";
         sweep.CheckedChanged += (_, _) => { sweepStart = Environment.TickCount64; rpmBar.Enabled = !sweep.Checked; };
         var sliders = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
-        foreach (var c in new Control[] { rpmText, rpmBar, sweep, loadText, loadBar }) { c.Anchor = AnchorStyles.Left; sliders.Controls.Add(c); }
+        foreach (var c in new Control[] { rpmText, rpmBar, sweep, loadText, loadBar, speedText, speedBar }) c.Anchor = AnchorStyles.Left;
+        sliders.Controls.Add(rpmText, 0, 0); sliders.Controls.Add(rpmBar, 1, 0); sliders.Controls.Add(sweep, 2, 0);
+        sliders.Controls.Add(loadText, 0, 1); sliders.Controls.Add(loadBar, 1, 1);
+        sliders.Controls.Add(speedText, 0, 2); sliders.Controls.Add(speedBar, 1, 2);
         cf.Controls.Add(sliders);
         ctl.Controls.Add(cf);
         right.Controls.Add(ctl);
@@ -143,23 +149,30 @@ sealed class BenchPanel : UserControl
         var idle = Field(pt, "Idle RPM", 100, 3000, 10, 0, p => p.IdleRpm, (p, v) => p.IdleRpm = v, Tips.IdleRpm);
         var lowFade = Field(pt, "Idle → low fade (RPM)", 0, 5000, 50, 0, p => p.LowFade, (p, v) => p.LowFade = v, Tips.LowFade);
         lowBase = Field(pt, "Low base RPM", 100, 6000, 50, 0, p => p.BaseLow, (p, v) => p.BaseLow = v, Tips.LowBase);
-        highFrom = Field(pt, "Low → high from RPM", 0, 9000, 50, 0, p => p.HiFrom, (p, v) => p.HiFrom = v, Tips.HighFrom);
+        highFrom = Field(pt, "Low → high from RPM", 0, 9000, 50, 0, p => p.HighBySpeed ? p.HiFromKmh : p.HiFrom, (p, v) => { if (p.HighBySpeed) p.HiFromKmh = v; else p.HiFrom = v; }, Tips.HighFrom);
         highBase = Field(pt, "High base RPM", 100, 6000, 50, 0, p => p.BaseHigh, (p, v) => p.BaseHigh = v, Tips.HighBase);
-        highTo = Field(pt, "Low → high to RPM", 0, 9000, 50, 0, p => p.HiTo, (p, v) => p.HiTo = v, Tips.HighTo);
+        highTo = Field(pt, "Low → high to RPM", 0, 9000, 50, 0, p => p.HighBySpeed ? p.HiToKmh : p.HiTo, (p, v) => { if (p.HighBySpeed) p.HiToKmh = v; else p.HiTo = v; }, Tips.HighTo);
         heavyBase = Field(pt, "Heavy base RPM", 100, 6000, 50, 0, p => p.HeavyBase, (p, v) => p.BaseHeavy = v, Tips.HeavyBase);
         heavyVolume = Field(pt, "Heavy volume", 0, 1, 0.05m, 2, p => p.HeavyVol, (p, v) => p.HeavyVol = v, Tips.HeavyVolume);
         var max = Field(pt, "Max RPM", 500, 6000, 50, 0, p => p.MaxRpm, (p, v) => p.MaxRpm = v, Tips.MaxRpm);
         loadGain = Field(pt, "Load gain", 0, 5, 0.1m, 2, p => p.LoadGain, (p, v) => p.LoadGain = v, Tips.LoadGain);
         var pitch = Field(pt, "Pitch strength", 0, 1.5m, 0.05m, 2, p => p.PitchStr, (p, v) => p.PitchStr = v, Tips.PitchStrength);
         var smooth = Field(pt, "Crossfade ms", 5, 500, 5, 0, p => p.Smooth, (p, v) => p.Smooth = v, Tips.Crossfade);
-        useHigh.CheckedChanged += (_, _) =>
+        highMode.Items.AddRange(["Off", "By RPM", "By speed"]);
+        highMode.SelectedIndexChanged += (_, _) =>
         {
-            highFrom.Enabled = highTo.Enabled = highBase.Enabled = useHigh.Checked;
+            UpdateHigh();
             if (filling || engine.Truck is null || bench.Truck is null) return;
-            engine.Profile.UseHigh = useHigh.Checked; engine.SaveProfile(); engine.NotifyProfileChanged();
+            (engine.Profile.UseHigh, engine.Profile.HighBySpeed) = (highMode.SelectedIndex > 0, highMode.SelectedIndex == 2);
+            engine.SaveProfile(); engine.NotifyProfileChanged();
         };
-        pt.Controls.Add(useHigh);
-        pt.SetColumnSpan(useHigh, 4);
+        var highLabel = new Label { Text = "High loop", AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
+        Tip(Tips.HighMode, highLabel, highMode);
+        pt.Controls.Add(highLabel);
+        pt.Controls.Add(highMode);
+        var spacer = new Label { AutoSize = true };
+        pt.Controls.Add(spacer);
+        pt.SetColumnSpan(spacer, 2);
         afterCranking.CheckedChanged += (_, _) =>
         {
             startDelay.Enabled = afterCranking.Checked;
@@ -170,7 +183,7 @@ sealed class BenchPanel : UserControl
         pt.SetColumnSpan(afterCranking, 2);
         startDelay = Field(pt, "Engine start delay (s)", 0.1m, 5, 0.1m, 2, p => engine.StartDelay(p), (p, v) => p.StartDelay = Math.Round(v, 2), Tips.StartDelay);
         int tab = 0;   // Tab goes down the left column, then down the right one
-        foreach (var c in new Control[] { idle, lowBase, highBase, heavyBase, max, lowFade, highFrom, highTo, heavyVolume, loadGain, pitch, smooth, useHigh, afterCranking, startDelay }) c.TabIndex = tab++;
+        foreach (var c in new Control[] { idle, lowBase, highBase, heavyBase, max, lowFade, highFrom, highTo, heavyVolume, loadGain, pitch, smooth, highMode, afterCranking, startDelay }) c.TabIndex = tab++;
         sf.Controls.Add(pt);
         if (Dev) sf.Controls.Add(includeRpm);
         var save = new Button { Text = "Save as shipped default", AutoSize = true };
@@ -204,7 +217,7 @@ sealed class BenchPanel : UserControl
         Tip("The RPM both loops play at, and which one you hear right now.", matchNow);
         Tip("Plays the loops with their shipped repair (pitch drift flattened, drop cut out), or the game's originals. Saved per truck.", repairBox);
         foreach (var (n, bar, t) in loopRows.Values) Tip("How loud the loop plays right now, and its pitch compared to the original (×1 = unchanged).", n, bar, t);
-        Tip(Tips.UseHigh, useHigh);
+        Tip("Driving speed, instead of the game's. Brings in the \"high\" loop if it plays by speed.", speedText, speedBar);
         Tip(Tips.AfterCranking, afterCranking);
         Tip("Also saves idle and max RPM with \"Save as shipped default\", if they differ from the known dial values.", includeRpm);
         Tip("Saves the values above as this truck's defaults in the project's truckdefaults folder. Only values that differ from the general defaults are written.", save);
@@ -240,7 +253,7 @@ sealed class BenchPanel : UserControl
         int w = groups.Max(g => g.GetPreferredSize(Size.Empty).Width);
         foreach (var g in groups) g.MinimumSize = new Size(w, 0);
         note.MaximumSize = new Size(w, 0);
-        rpmBar.Width = loadBar.Width = w - 2 * 8 - 40 - loadText.MinimumSize.Width - sweep.PreferredSize.Width;   // sliders use the rest of their line: finer steps
+        rpmBar.Width = loadBar.Width = speedBar.Width = w - 2 * 8 - 40 - loadText.MinimumSize.Width - sweep.PreferredSize.Width;   // sliders use the rest of their line: finer steps
         int h = rightColumn.GetPreferredSize(Size.Empty).Height;
         list.Height = Math.Max(300, h - (leftColumn.GetPreferredSize(Size.Empty).Height - list.Height));
     }
@@ -269,6 +282,16 @@ sealed class BenchPanel : UserControl
         return r;
     }
 
+    void UpdateHigh()
+    {
+        bool use = highMode.SelectedIndex > 0, speed = highMode.SelectedIndex == 2;
+        highBase.Enabled = highFrom.Enabled = highTo.Enabled = use;
+        bool was = filling;
+        filling = true;
+        MainForm.SetHighUnits(highFrom, highTo, speed, engine.Profile);
+        filling = was;
+    }
+
     NumericUpDown Field(TableLayoutPanel t, string label, decimal min, decimal max, decimal step, int decimals, Func<Profile, double> get, Action<Profile, double> set, string tip)
     {
         var box = new NumericUpDown { Minimum = min, Maximum = max, Increment = step, DecimalPlaces = decimals, Width = 90 };
@@ -281,6 +304,7 @@ sealed class BenchPanel : UserControl
             engine.NotifyProfileChanged();   // keeps the main window's profile view in step
         };
         var l = new Label { Text = label, AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
+        box.Tag = l;
         t.Controls.Add(l);
         t.Controls.Add(box);
         Tip(tip, l, box);
@@ -326,10 +350,10 @@ sealed class BenchPanel : UserControl
         filling = true;
         foreach (var (box, get, _) in fields) box.Value = Math.Clamp((decimal)get(engine.Profile), box.Minimum, box.Maximum);
         repairBox.Checked = engine.Profile.RepairLoops;
-        useHigh.Checked = engine.Profile.UseHigh;
         afterCranking.Checked = engine.AfterCranking(engine.Profile);
         startDelay.Enabled = afterCranking.Checked;
-        highFrom.Enabled = highTo.Enabled = highBase.Enabled = useHigh.Checked;
+        highMode.SelectedIndex = !engine.Profile.UseHigh ? 0 : engine.Profile.HighBySpeed ? 2 : 1;
+        UpdateHigh();
         if (MatchField() is { } mf) matchBase.Value = Math.Clamp(mf.Value, matchBase.Minimum, matchBase.Maximum);
         filling = false;
     }
@@ -449,6 +473,7 @@ sealed class BenchPanel : UserControl
         var p = engine.Profile; var d = DialTable.Defaults(truck);
         (p.MaxRpm, p.IdleRpm, p.LowFade, p.HiFrom, p.HiTo, p.BaseLow, p.BaseHigh, p.BaseHeavy) = (d.MaxRpm, d.IdleRpm, d.LowFade, d.HiFrom, d.HiTo, d.BaseLow, d.BaseHigh, d.BaseHeavy);
         (p.PitchStr, p.HeavyVol, p.LoadGain, p.Smooth, p.UseHigh) = (d.PitchStr, d.HeavyVol, d.LoadGain, d.Smooth, d.UseHigh);
+        (p.HighBySpeed, p.HiFromKmh, p.HiToKmh) = (d.HighBySpeed, d.HiFromKmh, d.HiToKmh);
         p.EngineAfterCranking = null; p.StartDelay = null;
         engine.SaveProfile();
         Message?.Invoke($"Shipped default of {truck} cleared.");
@@ -465,6 +490,7 @@ sealed class BenchPanel : UserControl
         var keys = new List<(string key, double value, double def)>
         {
             ("lowFade", p.LowFade, d.LowFade), ("hiFrom", p.HiFrom, d.HiFrom), ("hiTo", p.HiTo, d.HiTo), ("baseLow", p.BaseLow, d.BaseLow), ("baseHigh", p.BaseHigh, d.BaseHigh),
+            ("hiFromKmh", p.HiFromKmh, d.HiFromKmh), ("hiToKmh", p.HiToKmh, d.HiToKmh),
             ("pitchStr", p.PitchStr, d.PitchStr), ("heavyVol", p.HeavyVol, d.HeavyVol), ("loadGain", p.LoadGain, d.LoadGain), ("smooth", p.Smooth, d.Smooth),
         };
         if (includeRpm.Checked) keys.AddRange([("idleRpm", p.IdleRpm, d.IdleRpm), ("maxRpm", p.MaxRpm, d.MaxRpm)]);
@@ -473,8 +499,9 @@ sealed class BenchPanel : UserControl
         var json = File.Exists(file) ? JsonNode.Parse(File.ReadAllText(file)) as JsonObject ?? [] : [];
         foreach (var (key, value, def) in keys)
             if (Math.Abs(value - def) < 1e-9) json.Remove(key); else json[key] = value;
+        if (p.HighBySpeed) json["highBySpeed"] = true; else json.Remove("highBySpeed");
         if (p.UseHigh) json.Remove("useHigh");
-        else { json["useHigh"] = false; json.Remove("hiFrom"); json.Remove("hiTo"); json.Remove("baseHigh"); }   // no effect without "high"
+        else { json["useHigh"] = false; foreach (var k in new[] { "hiFrom", "hiTo", "baseHigh", "highBySpeed", "hiFromKmh", "hiToKmh" }) json.Remove(k); }   // no effect without "high"
         var delay = p.StartDelay ?? engine.DefaultStartDelay;
         if (engine.AfterCranking(p)) json["engineAfterCranking"] = true; else { json.Remove("engineAfterCranking"); delay = null; }
         if (delay is { } sd) json["startDelay"] = sd; else json.Remove("startDelay");   // unset = the game's own

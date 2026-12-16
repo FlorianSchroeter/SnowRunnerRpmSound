@@ -44,6 +44,9 @@ sealed class EngineController : IDisposable
     bool exeTested = true, signalSeen;
     string exeVersion = "", exeHash = "";
     long truckId;           // object of the driven truck, to notice a switch at once
+    double speedKmh;        // driving speed, for a high loop that plays by speed
+    System.Numerics.Vector3? lastPos;
+    long lastPosAt;
     long noSignalFocused;   // ms without a truck signal while the game window had focus (current game session)
 
     public EngineController(Store store, string pointerDir, Func<string?> originalPak)
@@ -97,7 +100,7 @@ sealed class EngineController : IDisposable
     public sealed class BenchState
     {
         public volatile string? Truck, Solo;
-        public volatile float Rpm = 650, Load;
+        public volatile float Rpm = 650, Load, Speed;
         public volatile bool Cab, StartRequest, StopRequest, SoloFullRange = true;
         /// <summary>Pitch match: these two loops play in turn (or together) at <see cref="MatchRpm"/>, everything else is silent.</summary>
         public volatile string? MatchA, MatchB;
@@ -183,6 +186,7 @@ sealed class EngineController : IDisposable
                 if (m.Truck is { } nt && parked.TryTake(m.TruckId, nt) is { } h) { handover = h; Truck = null; }
             }
             truckId = m.TruckId;
+            (lastPos, speedKmh) = (null, 0);
         }
         if (m.Truck is not null && m.Truck != Truck && m.Truck != loadingTruck) SwitchTruck(m.Truck);
 
@@ -199,7 +203,12 @@ sealed class EngineController : IDisposable
         zoomGain += (zoomTarget - zoomGain) * 0.3;
 
         // Outside view: engine position relative to the orbiting camera gives panning and a front/back distance change.
-        if (m.Geo is { } gm) geo = gm;   // keeps the last good reading over odd frames
+        if (m.Geo is { } gm)
+        {
+            geo = gm;   // keeps the last good reading over odd frames
+            if (lastPos is not { } lp) (lastPos, lastPosAt) = (gm.TruckPos, now);
+            else if (now - lastPosAt >= 100) { speedKmh = SmoothSpeed(speedKmh, lp, gm.TruckPos, now - lastPosAt); (lastPos, lastPosAt) = (gm.TruckPos, now); }
+        }
         double panTarget = 0, distTarget = 1;
         if (geo is { } g && sounds is { } snd)
         {
@@ -291,7 +300,7 @@ sealed class EngineController : IDisposable
         }
         ShortStatus = $"{Truck ?? "unknown truck"} · {(running ? $"engine on · {rpm:F0} RPM" : "engine off")}" +
                       (paused ? " · paused" : "") + (m.Silent ? " · game in background" : "");
-        Status = $"{Truck ?? "unknown truck"} · {(running ? "engine on" : "engine off")} · {rpm:F0} RPM (value {v:F3}) · load {m.Load ?? 0:F2}" +
+        Status = $"{Truck ?? "unknown truck"} · {(running ? "engine on" : "engine off")} · {rpm:F0} RPM (value {v:F3}) · load {m.Load ?? 0:F2} · {speedKmh:F0} km/h" +
                  $" · camera {(m.Camera == s.CabValue ? $"cab, pan {pan:+0.00;-0.00}" : $"outside, zoom {zoomFrac:P0}, {camDist:F1} m, pan {pan:+0.00;-0.00}, front/back {20 * Math.Log10(distGain):+0.0;-0.0} dB, engine {EngineTable.Ahead(Truck).Engine - EngineTable.Ahead(Truck).Center:F1} m ahead{(EngineTable.Has(Truck) ? "" : " (average)")}{(m.Geo is null ? ", no truck position read" : "")}")}{(paused ? " · PAUSED" : "")}{(m.Silent ? " · game muted" : "")}" +
                  $" · game volume {volume.Master * volume.Truck:P0} · {AudioText}{OthersText(m)}";
     }
@@ -370,6 +379,7 @@ sealed class EngineController : IDisposable
         }
         rpm = running ? FromStart(wanted, p, now) : Math.Max(200, rpm * 0.95);
         MatchPlaying = matching && !matchTogether ? (now / 1200 % 2 == 0 ? matchA : matchB) : null;   // 1.2 s each
+        speedKmh = b.Speed;
         double target = Math.Min(1, b.Load * p.LoadGain);
         loadLevel += (target - loadLevel) * 0.045;
         solo = b.Solo;
@@ -403,6 +413,13 @@ sealed class EngineController : IDisposable
         mixer.MasterTarget = mute ? 0 : (float)(s.Trim * volume.Master * volume.Truck);
     }
 
+    /// <summary>Speed in km/h from two positions ms apart, smoothed; a jump (recovery, teleport) is ignored.</summary>
+    internal static double SmoothSpeed(double speed, System.Numerics.Vector3 from, System.Numerics.Vector3 to, long ms)
+    {
+        double kmh = System.Numerics.Vector3.Distance(from, to) / (ms / 1000.0) * 3.6;
+        return kmh > 300 ? speed : speed + (kmh - speed) * 0.4;
+    }
+
     internal static double ValueToRpm(double v, Profile p) =>
         v < p.VIdle ? p.IdleRpm * v / p.VIdle : p.IdleRpm + (v - p.VIdle) / (p.VMax - p.VIdle) * (p.MaxRpm - p.IdleRpm);
 
@@ -415,7 +432,7 @@ sealed class EngineController : IDisposable
             if (matchA is not null && matchB is not null) gain = (k == matchA || k == matchB) && (matchTogether || k == MatchPlaying) ? 1 : 0;
             return gain;
         };
-        truckLoops?.SetTargets(p, rpm, loadLevel, cabMix, zoomGain * distGain, pan, adjust);
+        truckLoops?.SetTargets(p, rpm, loadLevel, cabMix, zoomGain * distGain, pan, speedKmh, adjust);
     }
 
     // Pressed: a real engine start with its start sound (played by the game if quiet); else the loops come in at once.

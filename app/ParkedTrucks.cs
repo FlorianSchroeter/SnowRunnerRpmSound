@@ -18,7 +18,9 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
         public volatile TruckLoops? Loops;
         public volatile bool Gone;
         public long LastNear, LastSeen;
-        public double Gain, Load, Rpm;
+        public double Gain, Load, Rpm, Speed;
+        public Vector3? PrevPos;
+        public long PrevPosAt;
         public bool Running, Cranking, Catching;   // Catching: between the second reset and the timer counting up
         public Voice? StartShot;
         public float? PrevTimer;
@@ -71,6 +73,8 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
                 Load(t);
             }
             t!.LastSeen = now;
+            if (t.PrevPos is not { } lp) (t.PrevPos, t.PrevPosAt) = (o.Pos, now);
+            else if (now - t.PrevPosAt >= 100) { t.Speed = EngineController.SmoothSpeed(t.Speed, lp, o.Pos, now - t.PrevPosAt); (t.PrevPos, t.PrevPosAt) = (o.Pos, now); }
             if (near) t.LastNear = now;
             // Fades out over the last 30 % before the max distance, so trucks don't drop out suddenly.
             double edge = Math.Clamp((max - d) / (0.3 * max), 0, 1);
@@ -115,7 +119,7 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
                   : Math.Clamp(EngineController.ValueToRpm(v, t.Profile), 200, 9000);
             double rpm = t.Rpm;
             t.Load += (Math.Min(1, (o.Load ?? 0) * t.Profile.LoadGain) - t.Load) * 0.045;
-            t.Loops?.SetTargets(t.Profile, rpm, t.Load, 0, t.Gain, pan);
+            t.Loops?.SetTargets(t.Profile, rpm, t.Load, 0, t.Gain, pan, t.Speed);
             t.Shots.RemoveAll(x => x.Done);
             foreach (var sv in t.Shots)
             {
