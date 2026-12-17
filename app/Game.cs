@@ -36,11 +36,12 @@ readonly record struct GameSample(bool Attached, bool Ok, float Value, float? Ti
     long WinchedTo = 0);   // object of the truck the driven one is winched to, 0 if none
 
 /// <summary>A known truck on the map other than the driven one. Id is its object address, stable while the map is loaded.
-/// Timer: the engine timer (counts up while running, down while off), null if unreadable.</summary>
-readonly record struct OtherTruck(long Id, string Truck, float Value, System.Numerics.Vector3 Pos, System.Numerics.Vector3 Fwd, float? Timer = null, float? Load = null)
+/// Timer: the engine timer (counts up while running, down while off), null if unreadable.
+/// On: the game's engine flag, null if unreadable; also right for trucks started remotely or by a co-op partner. WinchedTo: as for the driven truck.</summary>
+readonly record struct OtherTruck(long Id, string Truck, float Value, System.Numerics.Vector3 Pos, System.Numerics.Vector3 Fwd, float? Timer = null, float? Load = null, bool? On = null, long WinchedTo = 0)
 {
-    /// <summary>The value alone can't tell: when the game shuts a parked engine down, it may jump up for a while.</summary>
-    public bool Running => Timer is { } t ? t > 0 : Value > 0.02f;
+    /// <summary>Without the flag: the value alone can't tell, when the game shuts a parked engine down it may jump up for a while.</summary>
+    public bool Running => On ?? (Timer is { } t ? t > 0 : Value > 0.02f);
 }
 
 /// <summary>Read-only access to SnowRunner's memory; reattaches when the game restarts.</summary>
@@ -51,7 +52,7 @@ sealed class GameReader
     readonly GamePath[] truckPaths;
     // Vehicle list (begin, end) and paths inside a truck object, taken from the driven truck's paths without their first step.
     readonly GamePath? listBegin, listEnd;
-    readonly long[]? objValue, objFrame, objTimer, objLoad;
+    readonly long[]? objValue, objFrame, objTimer, objLoad, objOn, objWinch;
     readonly long[][] objNames = [];
     readonly Dictionary<long, string?> listNames = [];   // object → truck name; null for trailers and unknown trucks
     long[] listIds = [];
@@ -61,7 +62,7 @@ sealed class GameReader
     long modBase, nextAttach, nextTruck, nextSilent, lastKnown, drivenId;
     string? truck, unknownPart;
     bool silent;
-    string[] names = [];
+    (string Match, string Truck)[] names = [];
     readonly byte[] b8 = new byte[8], b4 = new byte[4], b128 = new byte[128];
 
     public GameReader(string pointerDir)
@@ -75,6 +76,7 @@ sealed class GameReader
         truckFrame = Opt("truck_frame_path.txt");
         cameraView = Opt("camera_view_path.txt");
         winch = Opt("winch_path.txt");
+        var engineOn = Opt("engine_on_path.txt");
         var tf = Path.Combine(pointerDir, "truck_paths.txt");
         truckPaths = File.Exists(tf) ? [.. GamePath.LoadAll(tf).Take(4)] : [];
         var lf = Path.Combine(pointerDir, "vehicle_list_path.txt");
@@ -84,6 +86,8 @@ sealed class GameReader
             objValue = Inside(rpm);
             objFrame = Inside(truckFrame);
             objLoad = Inside(load);
+            objOn = Inside(engineOn);
+            objWinch = Inside(winch);
             if (timer is { Offsets.Length: > 1 } tp && tp.Module == rpm.Module) objTimer = tp.Offsets[1..];   // other base; checked against the driven truck when read
             objNames = [.. truckPaths.Select(Inside).OfType<long[]>()];
             if (objValue is not null && objNames.Length > 0) (listBegin, listEnd) = (lb, le);
@@ -152,7 +156,11 @@ sealed class GameReader
             float? tm = ta != 0 && Native.ReadProcessMemory(h, ta, b4, 4, out _) && BitConverter.ToSingle(b4) is var tv && float.IsFinite(tv) ? tv : null;
             long la = objLoad is null ? 0 : Inside(id, objLoad);
             float? ld = la != 0 && Native.ReadProcessMemory(h, la, b4, 4, out _) && BitConverter.ToSingle(b4) is var lv && float.IsFinite(lv) ? lv : null;
-            res.Add(new(id, name, value, pos, fwd, tm, ld));
+            long oa = objOn is null ? 0 : Inside(id, objOn);
+            bool? on = oa != 0 && Native.ReadProcessMemory(h, oa, b4, 1, out _) ? (b4[0] & 1) != 0 : null;
+            long wa = objWinch is null ? 0 : Inside(id, objWinch);
+            long wto = wa != 0 && Native.ReadProcessMemory(h, wa, b8, 8, out _) ? BitConverter.ToInt64(b8) : 0;
+            res.Add(new(id, name, value, pos, fwd, tm, ld, on, wto));
         }
         return res;
     }
@@ -178,7 +186,7 @@ sealed class GameReader
             int n = Array.IndexOf(b128, (byte)0);
             if (n < 4 || b128[..n].Any(c => c < 0x20 || c > 0x7E)) continue;
             var text = Encoding.ASCII.GetString(b128, 0, n);
-            if (names.FirstOrDefault(x => text.Contains(x, StringComparison.OrdinalIgnoreCase)) is { } name) return name;
+            if (MatchName(text) is { } name) return name;
         }
         return null;
     }
@@ -226,6 +234,8 @@ sealed class GameReader
         return a != 0 && Native.ReadProcessMemory(h, a, b4, 4, out _) ? BitConverter.ToInt32(b4) : null;
     }
 
+    string? MatchName(string part) => names.FirstOrDefault(x => part.Contains(x.Match, StringComparison.OrdinalIgnoreCase)).Truck;
+
     // The truck name most paths agree on, and the first part name read; the paths point to part names like "pacific_p12w_suspension_default".
     (string? name, string? part) TruckName()
     {
@@ -240,7 +250,7 @@ sealed class GameReader
             if (n < 4 || b128[..n].Any(c => c < 0x20 || c > 0x7E)) continue;
             var text = Encoding.ASCII.GetString(b128, 0, n);
             part ??= text;
-            if (names.FirstOrDefault(x => text.Contains(x, StringComparison.OrdinalIgnoreCase)) is { } name) found.Add(name);
+            if (MatchName(text) is { } name) found.Add(name);
         }
         return (found.GroupBy(x => x).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key, part);
     }

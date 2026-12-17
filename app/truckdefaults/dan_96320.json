@@ -1,8 +1,9 @@
 {
   "hiFrom": 1100,
   "hiTo": 1500,
-  "baseLow": 1100,
-  "baseHigh": 850,
+  "baseLow": 800,
+  "baseHigh": 825,
   "pitchStr": 0.4,
-  "baseHeavy": 800
+  "baseHeavy": 700,
+  "lowFade": 300
 }

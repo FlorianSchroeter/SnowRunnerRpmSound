@@ -18,7 +18,7 @@ Requirements
 - Windows, SnowRunner from Steam (current version). Epic/Game Pass versions very likely don't work.
 - Trucks from the base game and DLCs. Trucks added by mods aren't supported yet: the app stays silent and
   the game plays their own sound. If you hear two engines, untick "Sound on" while driving that truck.
-- Co-op isn't tested yet. Other players' trucks may sound wrong or not at all.
+- Co-op works: partners' trucks sound too, only without cranking at their start.
 - .NET 10 Desktop Runtime (x64) or newer. If it's missing, Windows says so on start and offers the download.
 
 First start

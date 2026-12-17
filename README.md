@@ -88,7 +88,7 @@ value too, but "low loop at 1200 RPM" is much easier to tune than "low loop at 0
 - Trucks from the base game and DLCs. Trucks added by mods aren't supported yet: the app stays
   silent and the game plays their own sound. If you hear two engines, untick **Sound on** while
   driving that truck.
-- Co-op isn't tested yet. Other players' trucks may sound wrong or not at all.
+- Co-op works: partners' trucks sound too, only without cranking at their start.
 - .NET 10 Desktop Runtime (x64) or newer.
 - The memory paths fit one SnowRunner version (see `pointers/game_version.txt`). After a game update
   the app may need an update too; it says so.

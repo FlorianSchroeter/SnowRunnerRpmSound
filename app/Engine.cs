@@ -305,12 +305,14 @@ sealed class EngineController : IDisposable
                  $" · game volume {volume.Master * volume.Truck:P0} · {AudioText}{OthersText(m)}";
     }
 
-    // Live details: the other known trucks on the map, the running ones with their distance.
+    // Live details: the other known trucks on the map, the count of running ones and the three nearest with their distance.
     string OthersText(GameSample m)
     {
         if (m.Others is not { } o) return "";
-        var run = o.Where(x => x.Running).Select(x => (x.Truck, d: geo is { } g ? System.Numerics.Vector3.Distance(g.CamPos, x.Pos) : float.NaN, gain: parked.GainOf(x.Id))).OrderBy(x => x.d).ToList();
-        return $" · other trucks: {o.Count}, running: {(run.Count == 0 ? "none" : string.Join(", ", run.Select(x => $"{x.Truck} {x.d:F0} m" + (x.gain is { } gn ? $" ({20 * Math.Log10(Math.Max(gn, 1e-4)):F0} dB)" : ""))))}";
+        var run = o.Where(x => parked.RunningOf(x.Id) ?? x.Running).Select(x => (x.Truck, d: geo is { } g ? System.Numerics.Vector3.Distance(g.CamPos, x.Pos) : float.NaN, gain: parked.GainOf(x.Id))).OrderBy(x => x.d).ToList();
+        if (run.Count == 0) return $" · other trucks: {o.Count}, running: none";
+        string list = string.Join(", ", run.Take(3).Select(x => $"{x.Truck} {x.d:F0} m" + (x.gain is { } gn ? $" ({20 * Math.Log10(Math.Max(gn, 1e-4)):F0} dB)" : "")));
+        return $" · other trucks: {o.Count}, running: {run.Count} ({list}{(run.Count > 3 ? $", +{run.Count - 3} more" : "")})";
     }
 
     // A different SnowRunner.exe than the tested one is "untested"; if it also never gives a truck signal for 2 min of focused play,

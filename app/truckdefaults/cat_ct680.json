@@ -1,0 +1,8 @@
+{
+  "lowFade": 200,
+  "hiFrom": 1100,
+  "hiTo": 1900,
+  "baseLow": 1225,
+  "baseHigh": 1500,
+  "baseHeavy": 900
+}
