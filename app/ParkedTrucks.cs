@@ -24,12 +24,19 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
         public bool Running, Cranking, Catching;   // Catching: between the second reset and the timer counting up
         public Voice? StartShot;
         public float? PrevTimer;
+        public long TimerMovedAt;              // a frozen timer (co-op partner's truck): start and stop come from the value alone
+        public bool TimerUp;                   // the timer counts up: running. A partner's truck may count down from above 0 when off
+        public double PrevValue;
+        public bool WaitZero;                  // value mode, after a stop: the value falls from ~1, the engine is off until it reaches 0
         public long LoopsAt = -1;              // after a start: the loops come in here, where the start sound reaches idle
         public long HoldUntil = -1;            // after a start: idle RPM until the game's start rev is over
         public readonly List<Voice> Shots = [];
     }
 
     readonly Dictionary<long, Parked> trucks = [];
+
+    /// <summary>Whether a truck in range runs, as the sound sees it (co-op trucks by their value); null if out of range.</summary>
+    public bool? RunningOf(long id) => trucks.TryGetValue(id, out var t) ? t.Running : null;
 
     /// <summary>Gain of a truck whose loops play, else null (for the live details).</summary>
     public double? GainOf(long id) => trucks.TryGetValue(id, out var t) && t.Loops is not null && t.Bus.Target > 0 ? t.Gain : null;
@@ -57,6 +64,7 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
     public void Update(IReadOnlyList<OtherTruck> others, Vector3 listener, Vector3 right, double cabMix, AppSettings s, long now, long towed = 0, double? lead = null)
     {
         double max = Math.Max(10, s.ParkedMaxDistance);
+        var byId = others.ToDictionary(x => x.Id);
         foreach (var o in others)
         {
             var flat = new Vector3(o.Fwd.X, 0, o.Fwd.Z);
@@ -69,7 +77,7 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
             {
                 if (!near) continue;
                 var prof = store.LoadProfile(o.Truck);
-                trucks[o.Id] = t = new(o.Truck, prof) { Running = o.Running, LoopsAt = o.Running ? now : -1, Rpm = prof.IdleRpm };
+                trucks[o.Id] = t = new(o.Truck, prof) { Running = o.Running, LoopsAt = o.Running ? now : -1, Rpm = prof.IdleRpm, TimerMovedAt = now, PrevValue = o.Value, TimerUp = o.Running };
                 Load(t);
             }
             t!.LastSeen = now;
@@ -82,9 +90,19 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
             t.Gain = Math.Min(1, RefDistance / d) * Math.Sin(edge * Math.PI / 2) * cab * s.ParkedVolume;
             double pan = s.Effects3D ? Math.Clamp(Vector3.Dot(to / (float)d, right), -1, 1) * (s.PanStrength + (s.ParkedCabPan - s.PanStrength) * cabMix) : 0;   // less in the cab
 
+            if (o.Timer != t.PrevTimer)
+            {
+                t.TimerMovedAt = now;
+                // Direction by small steps only; a reset to 0 (start, catch, stop press) keeps the last direction until it counts again.
+                if (o.Timer is { } tn && t.PrevTimer is { } tp && Math.Abs(tn - tp) < 0.5) t.TimerUp = tn > tp;
+            }
+            bool frozen = now - t.TimerMovedAt > 1000;
+            bool running = o.On ?? (frozen ? ValueRunning(t, o.Value, d < max, pan, now) : o.Timer is null ? o.Running : t.TimerUp);
+            t.PrevValue = o.Value;
+
             // Start and stop, as for the driven truck: the timer resets to 0 on start press (then counts down while cranking),
             // when the engine runs (then counts up) and on stop press.
-            if (o.Timer is { } tm)
+            if (!frozen && o.Timer is { } tm)
             {
                 if (t.PrevTimer is { } prev && Math.Abs(tm) < 0.1 && prev < -0.12 && !t.Running)
                 {
@@ -94,28 +112,34 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
                 // Start cancelled: cranking longer than any truck does (the game's longest: 3.2 s), as for the driven truck.
                 if (t.Cranking && tm < -Math.Max(3.2, t.Loops?.Sounds.StartDelay ?? 0) - 0.3) { t.Cranking = false; Stalled(t, false, pan, now); }
                 // Stalled, e.g. no fuel: after the second reset the timer counts down again and the value jumps as on a stop press.
-                if (t.Catching && !o.Running && tm < -0.1) { t.Catching = false; Stalled(t, d < max, pan, now); }
+                if (t.Catching && !o.Running && tm < -0.1) { t.Catching = false; Stalled(t, d < max && o.On is null, pan, now); }   // with the flag, its drop plays the stop sound
                 if (o.Running) t.Catching = false;
             }
             t.PrevTimer = o.Timer;
-            if (!t.Running && o.Running && t.LoopsAt < 0) t.LoopsAt = now;   // start missed (e.g. still loading)
-            if (t.Running && !o.Running)
+            // By the flag: a start the timer didn't show (co-op partner, frozen timer) plays the start sound from where the engine catches.
+            if (o.On is true && !t.Running && t.LoopsAt < 0 && !t.Cranking && !t.Catching) StartFromCatch(t, pan, now);
+            if (!t.Running && running && t.LoopsAt < 0) t.LoopsAt = now;   // start missed (e.g. still loading)
+            if (t.Running && !running && (!frozen || o.On is not null))
             {
                 if (d < max) PlayShot(t, "stop", pan);
                 t.LoopsAt = t.HoldUntil = -1;
             }
-            t.Running = o.Running;
+            t.Running = running;
 
             t.Bus.Target = t.Running && t.LoopsAt >= 0 && now >= t.LoopsAt && near ? 1 : 0;
-            double v = o.Value;
+            double v = t.Running ? Math.Max(o.Value, t.Profile.VIdle) : o.Value;   // a partner's unmanned truck: value 0, so idle
             if (t.HoldUntil >= 0 && (now > t.HoldUntil || now > t.LoopsAt + 1000 && v < t.Profile.VIdle + 0.02)) t.HoldUntil = -1;
             // Off: the game jumps the value to ~1 at the stop press and lets it fall over 2 s; the RPM falls on its own while the loops fade.
             // Towed with its engine on: the game keeps it at idle, so it follows the driven engine within its own RPM range.
             // Only while its own value is at idle, so a truck someone else drives (co-op) keeps its own revs.
-            bool follows = o.Id == towed && lead is not null && v <= t.Profile.VIdle + 0.02;
+            // Winched to another truck (e.g. a co-op partner's): follows that one's engine the same way.
+            double? lead2 = o.Id != towed && o.WinchedTo != 0 && byId.TryGetValue(o.WinchedTo, out var w) && trucks.TryGetValue(w.Id, out var pw) && w.Value > pw.Profile.VIdle + 0.02
+                ? Math.Clamp((EngineController.ValueToRpm(w.Value, pw.Profile) - pw.Profile.IdleRpm) / Math.Max(1, pw.Profile.MaxRpm - pw.Profile.IdleRpm), 0, 1) : null;
+            double? leadOf = o.Id == towed ? lead : lead2;
+            bool follows = leadOf is not null && v <= t.Profile.VIdle + 0.02;
             t.Rpm = !t.Running ? Math.Max(200, t.Rpm * 0.95)
                   : t.HoldUntil >= 0 ? t.Profile.IdleRpm
-                  : follows ? t.Profile.IdleRpm + lead!.Value * (t.Profile.MaxRpm - t.Profile.IdleRpm)
+                  : follows ? t.Profile.IdleRpm + leadOf!.Value * (t.Profile.MaxRpm - t.Profile.IdleRpm)
                   : Math.Clamp(EngineController.ValueToRpm(v, t.Profile), 200, 9000);
             double rpm = t.Rpm;
             t.Load += (Math.Min(1, (o.Load ?? 0) * t.Profile.LoadGain) - t.Load) * 0.045;
@@ -141,6 +165,32 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
         foreach (var (id, t) in trucks.ToList()) Drop(id, t);
     }
 
+    // A truck with a frozen timer (driven by a co-op partner): the game only updates its value. A stop shows as a jump from idle to ~1
+    // that falls to 0; a start as the value rising from 0, when the engine catches (the cranking can't be seen).
+    bool ValueRunning(Parked t, double v, bool audible, double pan, long now)
+    {
+        if (t.WaitZero) { t.WaitZero = v > 0.02; return false; }
+        if (t.Running && (v - t.PrevValue > 0.4 || v <= 0.02))
+        {
+            if (audible) PlayShot(t, "stop", pan);
+            t.LoopsAt = t.HoldUntil = -1;
+            t.WaitZero = v > 0.02;
+            return false;
+        }
+        if (!t.Running && v > 0.02 && t.PrevValue <= 0.02) StartFromCatch(t, pan, now);
+        return t.Running || v > 0.02;
+    }
+
+    // Start sound from where the engine catches (the cranking wasn't seen), the loops where it reaches idle.
+    void StartFromCatch(Parked t, double pan, long now)
+    {
+        if (t.Loops is not { } l) return;
+        double from = l.Sounds.OriginalStartDelay;
+        var clip = PlayShot(t, "start", pan, from);
+        t.LoopsAt = now + (long)(Math.Max(0, (clip is null ? from : l.Sounds.IdleFrom(clip)) - from) * 1000);
+        t.HoldUntil = t.LoopsAt + 6000;
+    }
+
     // Start press: the start sound, the loops from where it reaches idle, idle RPM over the game's start rev (the start sound has its own).
     void Started(Parked t, double pan, long now)
     {
@@ -160,12 +210,12 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
         if (stopSound) PlayShot(t, "stop", pan);
     }
 
-    Clip? PlayShot(Parked t, string kind, double pan)
+    Clip? PlayShot(Parked t, string kind, double pan, double fromSeconds = 0)
     {
         if (t.Loops?.Sounds.Shots.GetValueOrDefault(kind) is not { Count: > 0 } sp) return null;
         var clip = sp[Random.Shared.Next(sp.Count)];
         float g = (float)t.Gain, p = (float)pan;
-        var v = new Voice(clip, false, null) { TargetGain = g, Gain = g, TargetPan = p, Pan = p };
+        var v = new Voice(clip, false, null) { TargetGain = g, Gain = g, TargetPan = p, Pan = p, Pos = Math.Min(fromSeconds * clip.Rate, clip.Frames - 1) };
         t.Shots.Add(v);
         mixer.Add(v);
         return clip;

@@ -79,22 +79,33 @@ static class Paks
         return [.. res.Select(kv => (kv.Key, kv.Value))];
     }
 
-    /// <summary>Truck names from the truck XMLs in the paks, longest first so "x_long" wins over "x".</summary>
-    public static string[] TruckNames(string paksDir)
+    /// <summary>What to look for in part names, and the truck it means; longest first so "x_long" wins over "x". Besides the truck names,
+    /// their suspension names where those differ, e.g. "white_ws4964" for ws_4964_white.</summary>
+    public static (string Match, string Truck)[] TruckNames(string paksDir)
     {
-        var set = new HashSet<string>();
+        var map = new Dictionary<string, string>();
         foreach (var pak in PakFiles(paksDir))
         {
             try
             {
                 using var z = ZipFile.OpenRead(pak);
                 foreach (var e in z.Entries)
-                    if (TruckXml.Match(e.FullName) is { Success: true } m) set.Add(m.Groups[1].Value.ToLowerInvariant());
+                {
+                    if (TruckXml.Match(e.FullName) is not { Success: true } m) continue;
+                    var name = m.Groups[1].Value.ToLowerInvariant();
+                    if (name.Length < 4) continue;
+                    map.TryAdd(name, name);
+                    using var r = new StreamReader(e.Open());
+                    foreach (Match s in SuspensionType.Matches(r.ReadToEnd()))
+                        if (s.Groups[1].Value.ToLowerInvariant() is var alias && alias.Length >= 4 && !alias.Contains(name)) map.TryAdd(alias, name);
+                }
             }
             catch (InvalidDataException) { }   // not a zip
         }
-        return [.. set.Where(n => n.Length >= 4).OrderByDescending(n => n.Length)];
+        return [.. map.Select(kv => (kv.Key, kv.Value)).OrderByDescending(x => x.Key.Length)];
     }
+
+    static readonly Regex SuspensionType = new(@"\bType=""s_([A-Za-z0-9_]+)""");
 
     // Reads the original truck XML from the backup if the game's pak is muted, since muted entries are empty.
     public static TruckSoundSet LoadSounds(string paksDir, string truck, string? originalInitialPak)
