@@ -1,0 +1,11 @@
+{
+  "lowFade": 300,
+  "hiFrom": 1100,
+  "hiTo": 1700,
+  "baseLow": 1300,
+  "baseHigh": 1400,
+  "pitchStr": 0.35000000000000003,
+  "engineAfterCranking": true,
+  "startDelay": 1,
+  "baseHeavy": 1600
+}

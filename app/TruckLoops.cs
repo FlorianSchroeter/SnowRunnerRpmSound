@@ -41,13 +41,15 @@ sealed class TruckLoops
     }
 
     /// <summary>Idle → low by RPM, low → high by RPM or speed, heavy by load; pitched by RPM; cab/outside crossfaded, both panned. Adjust may change a loop's gain (test bench).</summary>
-    public void SetTargets(Profile p, double rpm, double load, double cabMix, double outsideGain, double pan, double speedKmh, Func<string, double, double>? adjust = null)
+    public void SetTargets(Profile p, double rpm, double load, double cabMix, double outsideGain, double pan, double speedKmh, double unloadedDb = 0, Func<string, double, double>? adjust = null)
     {
         static double Clamp(double x) => Math.Clamp(x, 0, 1);
         double toLow = Clamp((rpm - p.IdleRpm) / Math.Max(1, p.LowFade)), toHigh = !p.UseHigh ? 0
             : p.HighBySpeed ? Clamp((speedKmh - p.HiFromKmh) / Math.Max(1, p.HiToKmh - p.HiFromKmh))
             : Clamp((rpm - p.HiFrom) / Math.Max(1, p.HiTo - p.HiFrom));
         double run = Math.Sin(toLow * Math.PI / 2);
+        // Quieter without load, growing with RPM so idle and the idle → low change keep their level.
+        double eased = Math.Pow(10, -unloadedDb * toLow * (1 - Clamp(load)) / 20);
         void Set(string k, double gain, double reference)
         {
             if (!Loops.TryGetValue(k, out var pair)) return;
@@ -58,8 +60,8 @@ sealed class TruckLoops
             if (pair.cab is { } cv) { cv.TargetGain = (float)(Clamp(gain) * Math.Sin(c * Math.PI / 2)); cv.TargetRate = r; cv.TargetPan = (float)pan; }
         }
         Set("idle", Math.Cos(toLow * Math.PI / 2), p.IdleRpm);
-        Set("low", run * Math.Cos(toHigh * Math.PI / 2), p.BaseLow);
-        Set("high", run * Math.Sin(toHigh * Math.PI / 2), p.BaseHigh);
+        Set("low", run * Math.Cos(toHigh * Math.PI / 2) * eased, p.BaseLow);
+        Set("high", run * Math.Sin(toHigh * Math.PI / 2) * eased, p.BaseHigh);
         Set("heavy", run * p.HeavyVol * load, p.HeavyBase);
     }
 }

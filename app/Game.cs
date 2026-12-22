@@ -48,7 +48,7 @@ readonly record struct OtherTruck(long Id, string Truck, float Value, System.Num
 sealed class GameReader
 {
     readonly GamePath rpm;
-    readonly GamePath? timer, load, camera, zoom, truckFrame, cameraView, winch;
+    readonly GamePath? timer, load, camera, zoom, truckFrame, cameraView, winch, trailer;
     readonly GamePath[] truckPaths;
     // Vehicle list (begin, end) and paths inside a truck object, taken from the driven truck's paths without their first step.
     readonly GamePath? listBegin, listEnd;
@@ -76,6 +76,7 @@ sealed class GameReader
         truckFrame = Opt("truck_frame_path.txt");
         cameraView = Opt("camera_view_path.txt");
         winch = Opt("winch_path.txt");
+        trailer = Opt("trailer_path.txt");
         var engineOn = Opt("engine_on_path.txt");
         var tf = Path.Combine(pointerDir, "truck_paths.txt");
         truckPaths = File.Exists(tf) ? [.. GamePath.LoadAll(tf).Take(4)] : [];
@@ -121,7 +122,7 @@ sealed class GameReader
         }
         return new(true, true, v.Value, timer is null ? null : ReadFloat(timer), load is null ? null : ReadFloat(load),
                    camera is null ? null : ReadInt(camera), zoom is null ? null : ReadFloat(zoom), ReadGeometry(), truck, HasFocus, Silent(), unknownPart, Others(now), drivenId,
-                   winch is not null && Resolve(winch) is var wa and not 0 && Ptr(wa, out var w) ? w : 0);
+                   WinchedTo());
     }
 
     // The other known trucks on the map; the list itself is read twice a second, their values every time.
@@ -163,6 +164,15 @@ sealed class GameReader
             res.Add(new(id, name, value, pos, fwd, tm, ld, on, wto));
         }
         return res;
+    }
+
+    // The truck the driven one is winched to, or else the one its trailer is winched to (a towed truck either way).
+    long WinchedTo()
+    {
+        if (winch is not null && Resolve(winch) is var wa and not 0 && Ptr(wa, out var w) && w != 0) return w;
+        if (trailer is null || objWinch is null || Resolve(trailer) is not (var ta and not 0) || !Ptr(ta, out var tr) || tr == 0) return 0;
+        long twa = Inside(tr, objWinch);
+        return twa != 0 && Ptr(twa, out var tw) ? tw : 0;
     }
 
     long DrivenId() => Ptr(modBase + rpm.Base, out var root) && Ptr(root + rpm.Offsets[0], out var d) ? d : 0;

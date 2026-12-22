@@ -33,6 +33,8 @@ sealed class MainForm : Form
     readonly Button outsideDefaults = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
     readonly Button othersDefaults = new() { Text = "Restore defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
     readonly GroupBox effectsBox = Group("3D effects");
+    readonly Label unloadedLabel = new() { AutoSize = true, Text = "Without load", Anchor = AnchorStyles.Left };
+    readonly FlowLayoutPanel unloadedBox = new() { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Anchor = AnchorStyles.Left };
     readonly Button resetProfileBtn = new() { Text = "Reset truck profile", AutoSize = true };
     readonly ToolTip tips = Tips.New();
     readonly List<Action> refresh = [];          // puts app settings back into the controls (after a reset)
@@ -102,7 +104,7 @@ sealed class MainForm : Form
         left.Controls.Add(versionWarning);
 
         // One table row, every cell anchored left only, so checkbox, label and slider share the same vertical center.
-        var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, AutoSize = true };
+        var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 2, AutoSize = true };
         soundOn = Check("Sound on", s.SoundOn, v => s.SoundOn = v);
         soundOn.Anchor = AnchorStyles.Left;
         var trimLabel = new Label { AutoSize = true, Text = TrimText(s.Trim), Anchor = AnchorStyles.Left, Margin = new Padding(24, 0, 3, 0), MinimumSize = new Size(90, 0) };
@@ -112,11 +114,22 @@ sealed class MainForm : Form
         row.Controls.Add(soundOn, 0, 0);
         row.Controls.Add(trimLabel, 1, 0);
         row.Controls.Add(trim, 2, 0);
+        // Expert only: under the slider, label under "Volume", box under the slider's start.
+        unloadedLabel.Margin = new Padding(24, 0, 3, 0);
+        var unloaded = new NumericUpDown { Minimum = 0, Maximum = 12, Increment = 1, Width = 50, Value = Math.Clamp((decimal)s.UnloadedDb, 0, 12) };
+        unloaded.ValueChanged += (_, _) => { if (filling) return; s.UnloadedDb = (double)unloaded.Value; store.SaveSettings(); };
+        refresh.Add(() => unloaded.Value = Math.Clamp((decimal)s.UnloadedDb, 0, 12));
+        unloadedBox.Controls.AddRange([unloaded, new Label { AutoSize = true, Text = "dB quieter above idle (0 = off)", Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 3, 0) }]);
+        row.Controls.Add(unloadedLabel, 1, 1);
+        row.Controls.Add(unloadedBox, 2, 1);
+        const string unloadedTip = "How much quieter the engine is above idle while barely working (rolling, revving in neutral). Full load plays at full volume; idle stays as it is.";
+        Tip(unloadedLabel, unloadedTip);
+        Tip(unloaded, unloadedTip);
         left.Controls.Add(row);
         leftRigid.Add(row);
         Tip(soundOn, "Turns this app's sounds on or off. The game's own sounds are not affected.");
-        Tip(trimLabel, "Loudness of the replaced sounds, on top of the game's master and truck volume. About 30 % matches the game.");
-        Tip(trim, "Loudness of the replaced sounds, on top of the game's master and truck volume. About 30 % matches the game.");
+        Tip(trimLabel, "Loudness of the replaced sounds, on top of the game's master and truck volume. Default 25 %.");
+        Tip(trim, "Loudness of the replaced sounds, on top of the game's master and truck volume. Default 25 %.");
 
         var replace = Group("Replace the game's sounds");
         var rp = Flow();
@@ -477,7 +490,7 @@ sealed class MainForm : Form
         bool bench = mode == Mode.Bench, on = mode == Mode.Expert;
         columns.Visible = !bench;
         benchPanel.Visible = bench;
-        right.Visible = live.Visible = effectsBox.Visible = on;
+        right.Visible = live.Visible = effectsBox.Visible = unloadedLabel.Visible = unloadedBox.Visible = on;
         shortStatus.Visible = !on;
         if (!IsHandleCreated) return;   // sizes are only valid once the window exists; OnLoad calls this again
         static int ColumnHeight(FlowLayoutPanel p) => p.Controls.Cast<Control>().Where(c => c.Visible)

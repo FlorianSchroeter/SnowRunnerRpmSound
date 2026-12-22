@@ -60,8 +60,8 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
     }
 
     /// <summary>Per tick: listener and its right axis in world coordinates; cabMix 1 = cab view. Towed: the truck the driven one is winched to,
-    /// lead: the driven engine's position between idle and max RPM (0 … 1), null while it's off.</summary>
-    public void Update(IReadOnlyList<OtherTruck> others, Vector3 listener, Vector3 right, double cabMix, AppSettings s, long now, long towed = 0, double? lead = null)
+    /// lead: the driven engine's position between idle and max RPM (0 … 1), null while it's off. leadLoad: its load (0 … 1), used by a towed truck.</summary>
+    public void Update(IReadOnlyList<OtherTruck> others, Vector3 listener, Vector3 right, double cabMix, AppSettings s, long now, long towed = 0, double? lead = null, double leadLoad = 0)
     {
         double max = Math.Max(10, s.ParkedMaxDistance);
         var byId = others.ToDictionary(x => x.Id);
@@ -133,8 +133,13 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
             // Towed with its engine on: the game keeps it at idle, so it follows the driven engine within its own RPM range.
             // Only while its own value is at idle, so a truck someone else drives (co-op) keeps its own revs.
             // Winched to another truck (e.g. a co-op partner's): follows that one's engine the same way.
-            double? lead2 = o.Id != towed && o.WinchedTo != 0 && byId.TryGetValue(o.WinchedTo, out var w) && trucks.TryGetValue(w.Id, out var pw) && w.Value > pw.Profile.VIdle + 0.02
-                ? Math.Clamp((EngineController.ValueToRpm(w.Value, pw.Profile) - pw.Profile.IdleRpm) / Math.Max(1, pw.Profile.MaxRpm - pw.Profile.IdleRpm), 0, 1) : null;
+            double? lead2 = null;
+            double lead2Load = 0;
+            if (o.Id != towed && o.WinchedTo != 0 && byId.TryGetValue(o.WinchedTo, out var w) && trucks.TryGetValue(w.Id, out var pw) && w.Value > pw.Profile.VIdle + 0.02)
+            {
+                lead2 = Math.Clamp((EngineController.ValueToRpm(w.Value, pw.Profile) - pw.Profile.IdleRpm) / Math.Max(1, pw.Profile.MaxRpm - pw.Profile.IdleRpm), 0, 1);
+                lead2Load = Math.Min(1, (w.Load ?? 0) * pw.Profile.LoadGain);
+            }
             double? leadOf = o.Id == towed ? lead : lead2;
             bool follows = leadOf is not null && v <= t.Profile.VIdle + 0.02;
             t.Rpm = !t.Running ? Math.Max(200, t.Rpm * 0.95)
@@ -142,8 +147,11 @@ sealed class ParkedTrucks(Mixer mixer, Store store, Func<string?> paksDir, Func<
                   : follows ? t.Profile.IdleRpm + leadOf!.Value * (t.Profile.MaxRpm - t.Profile.IdleRpm)
                   : Math.Clamp(EngineController.ValueToRpm(v, t.Profile), 200, 9000);
             double rpm = t.Rpm;
-            t.Load += (Math.Min(1, (o.Load ?? 0) * t.Profile.LoadGain) - t.Load) * 0.045;
-            t.Loops?.SetTargets(t.Profile, rpm, t.Load, 0, t.Gain, pan, t.Speed);
+            // Following another engine: its load too, so "Without load" works the same on both.
+            double ownLoad = !follows ? Math.Min(1, (o.Load ?? 0) * t.Profile.LoadGain)
+                           : o.Id == towed ? leadLoad : lead2Load;
+            t.Load += (ownLoad - t.Load) * 0.045;
+            t.Loops?.SetTargets(t.Profile, rpm, t.Load, 0, t.Gain, pan, t.Speed, s.UnloadedDb);
             t.Shots.RemoveAll(x => x.Done);
             foreach (var sv in t.Shots)
             {

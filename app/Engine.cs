@@ -238,7 +238,7 @@ sealed class EngineController : IDisposable
         // Other trucks with their engine running, heard from the camera.
         if (!s.ReplaceEngine || s.ParkedVolume <= 0) parked.Clear();
         else if (m.Others is { } others && geo is { } lg)
-            parked.Update(others, lg.CamPos, lg.CamRight, cabMix, s, now, m.WinchedTo, running ? Math.Clamp((rpm - p.IdleRpm) / Math.Max(1, p.MaxRpm - p.IdleRpm), 0, 1) : null);
+            parked.Update(others, lg.CamPos, lg.CamRight, cabMix, s, now, m.WinchedTo, running ? Math.Clamp((rpm - p.IdleRpm) / Math.Max(1, p.MaxRpm - p.IdleRpm), 0, 1) : null, loadLevel);
 
         // Start/stop one-shots sit at the engine too: same panning and distance as the outside loops.
         shotVoices.RemoveAll(x => x.Done);
@@ -434,7 +434,7 @@ sealed class EngineController : IDisposable
             if (matchA is not null && matchB is not null) gain = (k == matchA || k == matchB) && (matchTogether || k == MatchPlaying) ? 1 : 0;
             return gain;
         };
-        truckLoops?.SetTargets(p, rpm, loadLevel, cabMix, zoomGain * distGain, pan, speedKmh, adjust);
+        truckLoops?.SetTargets(p, rpm, loadLevel, cabMix, zoomGain * distGain, pan, speedKmh, Settings.UnloadedDb, adjust);
     }
 
     // Pressed: a real engine start with its start sound (played by the game if quiet); else the loops come in at once.

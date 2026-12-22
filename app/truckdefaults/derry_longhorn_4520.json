@@ -1,0 +1,9 @@
+{
+  "baseLow": 675,
+  "baseHigh": 1450,
+  "hiFromKmh": 35,
+  "hiToKmh": 65,
+  "pitchStr": 0.30000000000000004,
+  "highBySpeed": true,
+  "baseHeavy": 1200
+}

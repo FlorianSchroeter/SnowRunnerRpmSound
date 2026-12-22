@@ -45,7 +45,7 @@ sealed class Profile
 sealed class AppSettings
 {
     public bool SoundOn { get; set; } = true;
-    public double Trim { get; set; } = 0.3;
+    public double Trim { get; set; } = 0.25;
     public int CabValue { get; set; } = 6;
     public bool AutoCalibrate { get; set; } = true;
     public bool ShowExpert { get; set; }
@@ -67,6 +67,8 @@ sealed class AppSettings
 
     public GameMute WantedMute =>
         (ReplaceEngine ? GameMute.Engine : 0) | (ReplaceStartStop ? GameMute.StartStop : 0) | (MuteRev ? GameMute.Rev : 0) | (MuteAcc ? GameMute.Acc : 0);
+    /// <summary>Low and high loops get this much quieter (dB) above idle without load; 0 = off.</summary>
+    public double UnloadedDb { get; set; } = 4;
     /// <summary>Outside view: volume drop from fully zoomed in to fully zoomed out, in dB (0 = off).</summary>
     public double ZoomAttenuationDb { get; set; } = 6;
     /// <summary>Outside view: how far the engine pans left/right (0 = off, 1 = full).</summary>

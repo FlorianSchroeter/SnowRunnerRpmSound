@@ -11,6 +11,17 @@ RPM, with optional 3D effects outside the cab.
 > Entertainment may terminate your licence. You use it entirely at your own responsibility and risk;
 > it is provided "as is", without warranty of any kind.
 
+## TL;DR
+
+- **What:** engine sound that follows the RPM, made from each truck's own loops.
+- **Get it:** download the zip from
+  [Releases](https://github.com/FlorianSchroeter/SnowRunnerRpmSound/releases), unzip, start
+  `SnowRunnerRpmSound.exe`.
+- **Once:** with SnowRunner closed, press **Apply changes** (mutes the game's engine sound, keeps a
+  backup).
+- **Play.** Undo anytime with **Restore original game sounds**.
+- **Needs:** Windows, SnowRunner from Steam, .NET 10 Desktop Runtime.
+
 ## Why this app
 
 Driving scouts like the Chevrolet CK1500 in SnowRunner was hard to bear: the engine loops keep

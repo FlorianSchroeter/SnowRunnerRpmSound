@@ -2557,7 +2557,7 @@
   "baseLow": 800,
   "maxRpm": 2550,
   "baseHeavy": 1050,
-  "hiFrom": 650,
-  "hiTo": 3500,
+  "hiFrom": 550,
+  "hiTo": 3800,
   "baseHigh": 1500
 }
